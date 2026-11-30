@@ -541,11 +541,15 @@ export async function listBacklinkTasks(db: Db, actor: Actor, access: WorkspaceA
       payload: Record<string, any>;
       status: string;
       submission_id: string | null;
+      submission_status: string | null;
+      destination_domain: string | null;
       due_at: Date | null;
       created_at: Date;
     }>(
-      `select id, task_type, title, instructions, payload, status, submission_id, due_at, created_at
-         from backlink_tasks where website_id = $1 and status in ('open', 'in_progress') order by created_at`,
+      `select t.id, t.task_type, t.title, t.instructions, t.payload, t.status, t.submission_id, s.status as submission_status,
+              s.destination_domain, t.due_at, t.created_at
+         from backlink_tasks t left join backlink_submissions s on s.id = t.submission_id
+        where t.website_id = $1 and t.status in ('open', 'in_progress') order by t.created_at`,
       [websiteId]
     );
   });

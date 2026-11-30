@@ -6,7 +6,7 @@ import type { SqlTx as Tx } from "../sql";
 import { BACKLINK_JOBS, enqueueJob } from "../jobs";
 import { PermanentError } from "../errors";
 import { InvalidTransitionError, transition } from "../submissions/state";
-import { audit, createTask } from "../pipeline/common";
+import { assertNotOwnSite, audit, createTask } from "../pipeline/common";
 
 const OPT_OUT_RE = /\b(unsubscribe|stop|remove me|opt[- ]?out|do not contact|don'?t contact)\b/i;
 const MAX_FOLLOWUPS = 1;
@@ -67,6 +67,11 @@ export async function recordReply(
 /** Publisher published the article/link: record the URL and hand it to the verifier. Never counted until verified. */
 export async function recordPublication(tx: Tx, orgId: string, outreachId: string, userId: string, articleUrl: string) {
   if (!/^https?:\/\/[^\s]+$/i.test(articleUrl)) throw new PermanentError("Enter the published article as an http(s) URL");
+  const w = await tx.maybe<{ website_id: string; destination: string | null }>(
+    `select o.website_id, p.domain as destination from backlink_outreach o left join backlink_prospects p on p.id = o.prospect_id where o.id = $1`,
+    [outreachId]
+  );
+  if (w) await assertNotOwnSite(tx, w.website_id, articleUrl, w.destination);
   const o = await tx.one<{ submission_id: string | null; website_id: string; campaign_id: string | null }>(
     `update backlink_outreach set status = 'published', article_url = $2, editorial_decision = 'accepted' where id = $1 returning submission_id, website_id, campaign_id`,
     [outreachId, articleUrl]

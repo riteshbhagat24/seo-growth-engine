@@ -1,5 +1,7 @@
 /** Shared pipeline helpers: submission values, automation-mode policy, limits, tasks, audit. */
 import { audit, type SqlTx as Tx } from "../sql";
+import { PermanentError } from "../errors";
+import { isOnSite } from "../net/url";
 import { countryName, industryDef } from "../discovery/taxonomy";
 import type { AssetType, BusinessProfile } from "../assets/generator";
 import { AUTOPILOT_PERMISSIONS, type Adapter, type SourceInfo, type SubmissionValues } from "../adapters/types";
@@ -125,6 +127,15 @@ export async function createTask(
     ]
   );
   return row?.id ?? null;
+}
+
+/** Rejects a reported "published" URL that is a page on the website's own site rather than on the destination. */
+export async function assertNotOwnSite(tx: Tx, websiteId: string, url: string, destination: string | null) {
+  const { domain: site } = await tx.one<{ domain: string }>(`select domain from websites where id = $1`, [websiteId]);
+  if (isOnSite(url, site))
+    throw new PermanentError(
+      `${url} is a page on your own website (${site}). Enter the page on ${destination ?? "the other site"} that shows your listing or article.`
+    );
 }
 
 export interface LimitCheck {

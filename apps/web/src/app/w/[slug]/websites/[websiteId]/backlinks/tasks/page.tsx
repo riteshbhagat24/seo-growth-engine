@@ -23,6 +23,12 @@ const OPTIONS: Record<string, [string, string][]> = {
   profile_incomplete: [["dismiss", "Done"]]
 };
 
+/** A submission that was already reported and is waiting for its published URL can only be given one, or skipped. */
+const AWAITING_URL: [string, string][] = [["submitted_manually", "Add the listing URL"], ["dismiss", "Skip"]];
+
+const optionsFor = (t: { task_type: string; submission_status: string | null }) =>
+  t.submission_status === "PENDING_VERIFICATION" ? AWAITING_URL : (OPTIONS[t.task_type] ?? [["dismiss", "Done"]]);
+
 export default async function TasksPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/backlinks/tasks">) {
   const { slug, websiteId } = await params;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
@@ -84,18 +90,22 @@ export default async function TasksPage({ params }: PageProps<"/w/[slug]/website
             {canRun && (
               <ActionForm action={resolveTaskAction.bind(null, slug, websiteId, t.id)} className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
                 <Field label="What happened" htmlFor={`action-${t.id}`}>
-                  <Select id={`action-${t.id}`} name="action" defaultValue={(OPTIONS[t.task_type] ?? [["dismiss", "Done"]])[0]![0]}>
-                    {(OPTIONS[t.task_type] ?? [["dismiss", "Done"]]).map(([v, l]) => (
+                  <Select id={`action-${t.id}`} name="action" defaultValue={optionsFor(t)[0]![0]}>
+                    {optionsFor(t).map(([v, l]) => (
                       <option key={v} value={v}>
                         {l}
                       </option>
                     ))}
                   </Select>
                 </Field>
-                <Field label="Published URL (if any)" htmlFor={`url-${t.id}`}>
-                  <Input id={`url-${t.id}`} name="live_url" type="url" placeholder="https://…" />
+                <Field label={t.destination_domain ? `Listing URL on ${t.destination_domain}` : "Published URL on the other site"} htmlFor={`url-${t.id}`}>
+                  <Input id={`url-${t.id}`} name="live_url" type="url" placeholder={`https://${t.destination_domain ?? "…"}/…`} />
                 </Field>
                 <SubmitButton>Save</SubmitButton>
+                <p className="text-xs text-muted sm:col-span-3">
+                  The page on {t.destination_domain ?? "the other site"} that shows your listing or article, not a page on your own website. Leave it empty
+                  if it isn&apos;t live yet.
+                </p>
               </ActionForm>
             )}
           </Card>

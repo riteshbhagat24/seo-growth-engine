@@ -1,10 +1,10 @@
 /** Approval decisions and human-task resolution (resume / manual completion / dismissal). */
 import { assertWithinLimit } from "@sge/core";
 import { NotFoundError, type SqlTx as Tx } from "../sql";
-import { transition } from "../submissions/state";
+import { recordEvent, transition } from "../submissions/state";
 import { BACKLINK_JOBS, enqueueJob } from "../jobs";
 import { PermanentError } from "../errors";
-import { audit } from "./common";
+import { assertNotOwnSite, audit } from "./common";
 import { queueExecution } from "./planner";
 
 export { NotFoundError };
@@ -75,14 +75,25 @@ export type TaskResolution =
   | { action: "dismiss"; note?: string };
 
 export async function resolveTask(tx: Tx, taskId: string, userId: string, r: TaskResolution): Promise<{ submissionStatus: string | null }> {
-  const t = await tx.maybe<{ id: string; organization_id: string; submission_id: string | null; status: string; task_type: string }>(
-    `select id, organization_id, submission_id, status, task_type from backlink_tasks where id = $1 for update`,
+  const t = await tx.maybe<{
+    id: string;
+    organization_id: string;
+    website_id: string;
+    submission_id: string | null;
+    status: string;
+    task_type: string;
+    destination: string | null;
+  }>(
+    `select t.id, t.organization_id, t.website_id, t.submission_id, t.status, t.task_type, s.destination_domain as destination
+       from backlink_tasks t left join backlink_submissions s on s.id = t.submission_id where t.id = $1 for update of t`,
     [taskId]
   );
   if (!t) throw new NotFoundError("Task not found");
   if (!["open", "in_progress"].includes(t.status)) throw new PermanentError(`This task is already ${t.status}`);
-  if (r.action === "submitted_manually" && r.live_url && !/^https?:\/\/[^\s]+$/i.test(r.live_url))
-    throw new PermanentError("Enter the published page as an http(s) URL");
+  if (r.action === "submitted_manually" && r.live_url) {
+    if (!/^https?:\/\/[^\s]+$/i.test(r.live_url)) throw new PermanentError("Enter the published page as an http(s) URL");
+    await assertNotOwnSite(tx, t.website_id, r.live_url, t.destination);
+  }
   await tx.exec(`update backlink_tasks set status = $2, completed_at = now(), resolution = $3 where id = $1`, [
     taskId,
     r.action === "dismiss" ? "dismissed" : "done",
@@ -131,6 +142,19 @@ export async function resolveTask(tx: Tx, taskId: string, userId: string, r: Tas
           jobType: BACKLINK_JOBS.verify,
           payload: { submission_id: s.id },
           idempotencyKey: `verify:${s.id}:manual:${Date.now()}`
+        });
+        status = "PENDING_VERIFICATION";
+      } else if (r.action === "submitted_manually" && r.live_url && s.status === "PENDING_VERIFICATION") {
+        // Already reported, still waiting for (or given an unusable) published URL: verify the one supplied now.
+        await tx.exec(`update backlink_submissions set live_url = $2 where id = $1`, [s.id, r.live_url]);
+        await recordEvent(tx, s.id, { actorType: "user", actorId: userId, message: `User reported the published URL ${r.live_url}` });
+        await enqueueJob(tx, {
+          organizationId: s.organization_id,
+          websiteId: s.website_id,
+          campaignId: s.campaign_id,
+          jobType: BACKLINK_JOBS.verify,
+          payload: { submission_id: s.id },
+          idempotencyKey: `verify:${s.id}:reported:${Date.now()}`
         });
         status = "PENDING_VERIFICATION";
       }

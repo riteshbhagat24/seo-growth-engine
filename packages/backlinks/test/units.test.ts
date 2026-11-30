@@ -1,6 +1,6 @@
 /** Pure engine logic: URL handling, SSRF primitives, signals, scoring, form filling, state machine, assets, discovery. */
 import { describe, expect, test } from "vitest";
-import { domainOf, normalizeUrl, countryFromTld } from "../src/net/url";
+import { domainOf, isOnSite, normalizeUrl, countryFromTld } from "../src/net/url";
 import { extractPage, detectCaptcha } from "../src/net/html";
 import { isPublicAddress, PolicyBlockedError, UrlPolicy } from "../src/net/policy";
 import { pageSignals, matchAll } from "../src/qualification/signals";
@@ -54,6 +54,16 @@ describe("URL normalisation & dedupe", () => {
     expect(domainOf("https://www.example.com/x")).toBe("example.com");
     expect(domainOf("http://127.0.0.1:4010/x")).toBe("127.0.0.1:4010");
     expect(countryFromTld("shop.co.in")).toBe("IN");
+  });
+
+  test("a page on the website's own site or a subdomain is on that site; a directory page is not", () => {
+    expect(isOnSite("https://www.futureadymedia.com/ideas/x", "futureadymedia.com")).toBe(true);
+    expect(isOnSite("https://blog.futureadymedia.com/post", "https://www.futureadymedia.com/")).toBe(true);
+    expect(isOnSite("https://futureadymedia.com", "www.futureadymedia.com")).toBe(true);
+    expect(isOnSite("https://www.grotal.com/futuready", "futureadymedia.com")).toBe(false);
+    expect(isOnSite("https://notfutureadymedia.com/", "futureadymedia.com")).toBe(false);
+    expect(isOnSite("https://futureadymedia.com.evil.example/", "futureadymedia.com")).toBe(false);
+    expect(isOnSite("not a url", "futureadymedia.com")).toBe(false);
   });
 });
 
