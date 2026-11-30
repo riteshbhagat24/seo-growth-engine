@@ -35,6 +35,7 @@ import {
   makeDue,
   newWebsite,
   one,
+  ownerInTenant,
   q,
   registerTestDestination,
   startTestDestination,
@@ -486,6 +487,63 @@ describe("Backlink acquisition engine (acceptance)", () => {
     await resolveBacklinkTask(db, a.owner, a.access, task.id, { action: "submitted_manually", live_url: listing.listing_url });
     await runner.drain();
     expect((await destSubmission(wId)).status).toBe("VERIFIED");
+  }, 120_000);
+
+  test("a page on the website's own site is never accepted or counted as its backlink", async () => {
+    const wId = await newWebsite(a, "Granite Growth", "https://granite-growth.com/", "manual");
+    await registerTestDestination(a.orgId, a.owner.userId, dest, "listing-api-v1");
+    await testDestCampaign(wId, "Own-site URL", ["listing-api-v1"]);
+    await runner.drain();
+    let s = await destSubmission(wId);
+    expect(s.status).toBe("MANUAL_ACTION_REQUIRED");
+    const task = await one(a.orgId, `select id from backlink_tasks where submission_id = $1 and status = 'open'`, [s.id]);
+
+    // Reporting a page of the website itself (any subdomain, with or without www) is refused; the task stays open.
+    for (const url of ["https://www.granite-growth.com/services", "https://blog.granite-growth.com/post"])
+      await expect(resolveBacklinkTask(db, a.owner, a.access, task.id, { action: "submitted_manually", live_url: url })).rejects.toThrow(
+        /own website/
+      );
+    expect((await one(a.orgId, `select status from backlink_tasks where id = $1`, [task.id])).status).toBe("open");
+
+    // One stored before the check existed: its next check undoes the verification and asks for the real URL.
+    await ownerInTenant(
+      a.orgId,
+      `update backlink_submissions set status = 'VERIFIED', live_url = 'https://granite-growth.com/about', submitted_at = now(), verified_at = now(),
+              first_detected_at = now(), link_attributes = '{"href":"https://granite-growth.com/"}' where id = $1`,
+      [s.id]
+    );
+    await ownerInTenant(a.orgId, `update backlink_tasks set status = 'done' where id = $1`, [task.id]);
+    await tenant(db, a.orgId, (tx) =>
+      enqueueJob(tx, {
+        organizationId: a.orgId,
+        websiteId: wId,
+        campaignId: s.campaign_id,
+        jobType: BACKLINK_JOBS.verify,
+        payload: { submission_id: s.id },
+        idempotencyKey: `verify:${s.id}:own-site`
+      })
+    );
+    await runner.drain();
+    s = await destSubmission(wId);
+    expect(s.status).toBe("PENDING_VERIFICATION");
+    expect([s.live_url, s.verified_at, s.first_detected_at, s.link_attributes]).toEqual([null, null, null, null]);
+    expect((await events(s.id)).some((e) => /Not counted: .*granite-growth\.com itself/.test(e.message ?? ""))).toBe(true);
+    const ask = await one(a.orgId, `select id, title from backlink_tasks where submission_id = $1 and status = 'open'`, [s.id]);
+    expect(ask.title).toBe(`Add your listing URL on ${destDomain()}`);
+
+    // Giving the destination's real listing page then verifies it.
+    const res = await fetch(`${dest.url}/api/v1/listings`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-api-token", "content-type": "application/json" },
+      body: JSON.stringify({ business_name: "Granite Growth", website_url: s.target_url, contact_email: "hello@granite-growth.com" })
+    });
+    const listing = (await res.json()) as { id: number; listing_url: string };
+    await admin(dest, `/admin/listings/${listing.id}/approve`);
+    await resolveBacklinkTask(db, a.owner, a.access, ask.id, { action: "submitted_manually", live_url: listing.listing_url });
+    await runner.drain();
+    s = await destSubmission(wId);
+    expect(s.status).toBe("VERIFIED");
+    expect(s.live_url).toBe(listing.listing_url);
   }, 120_000);
 
   test("worker_user still touches only the queue tables", async () => {

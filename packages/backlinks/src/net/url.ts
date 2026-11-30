@@ -57,6 +57,21 @@ export function sameSite(a: string, b: string): boolean {
   }
 }
 
+/**
+ * True when `url` is on `site` (a URL or a bare domain) or one of its subdomains, ignoring www.
+ * A page on the website's own site can never carry a backlink to it: its own menu links would
+ * otherwise "verify" any reported URL.
+ */
+export function isOnSite(url: string, site: string): boolean {
+  try {
+    const host = domainOf(url);
+    const own = domainOf(/^[a-z][a-z0-9+.-]*:\/\//i.test(site) ? site : `https://${site}`);
+    return host === own || host.endsWith(`.${own}`);
+  } catch {
+    return false;
+  }
+}
+
 const CC_TLD_COUNTRY: Record<string, string> = {
   in: "IN",
   uk: "GB",

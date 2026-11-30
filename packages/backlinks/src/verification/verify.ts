@@ -11,7 +11,7 @@ import { tenant, type SqlTx as Tx } from "../sql";
 import { extractPage } from "../net/html";
 import type { Fetcher } from "../net/fetcher";
 import { PolicyBlockedError } from "../net/policy";
-import { domainOf, tryParseUrl } from "../net/url";
+import { domainOf, isOnSite, tryParseUrl } from "../net/url";
 import { recoveryEmail, type BusinessProfile } from "../assets/generator";
 import { getAdapter } from "../adapters/registry";
 import { transition, recordEvent } from "../submissions/state";
@@ -199,12 +199,45 @@ async function openRecovery(tx: Tx, s: any, v: VerificationResult) {
   });
 }
 
+/**
+ * The reported page is on the website's own site (or redirects there). Its own menu links would match the
+ * target, so it is never counted: any verification is undone and a person is asked for the destination's URL.
+ */
+async function rejectOwnSiteUrl(ctx: EngineJobContext, s: any, reported: string) {
+  return tenant(ctx.db, ctx.job.organization_id, async (tx) => {
+    const cur = await tx.one<{ status: string }>(`select status from backlink_submissions where id = $1 for update`, [s.id]);
+    const message = `Not counted: ${reported} is on ${s.website_domain} itself, so it can't be a backlink`;
+    if (cur.status === "VERIFIED" || cur.status === "PUBLISHED")
+      await transition(tx, s.id, "PENDING_VERIFICATION", {
+        actorType: "worker",
+        actorId: ctx.workerId,
+        message,
+        patch: { live_url: null, published_at: null, first_detected_at: null, verified_at: null, last_verified_at: null, link_attributes: null, consecutive_misses: 0 }
+      });
+    else {
+      await tx.exec(`update backlink_submissions set live_url = null where id = $1`, [s.id]);
+      await recordEvent(tx, s.id, { actorType: "worker", actorId: ctx.workerId, message });
+    }
+    await createTask(tx, {
+      organizationId: s.organization_id,
+      websiteId: s.website_id,
+      campaignId: s.campaign_id,
+      submissionId: s.id,
+      type: "manual_review",
+      title: `Add your listing URL on ${s.destination_domain}`,
+      instructions: `The URL reported for this submission (${reported}) is a page on your own website, so it can't show a backlink. Enter the page on ${s.destination_domain} that shows your listing or article.`
+    });
+    return { result: "own_site_url", status: cur.status === "LOST" ? "LOST" : "PENDING_VERIFICATION" };
+  });
+}
+
 export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknown> {
   const { submission_id: submissionId, recheck_seconds: recheckOverride } = ctx.job.payload as { submission_id: string; recheck_seconds?: number };
   const orgId = ctx.job.organization_id;
   const s = await tenant(ctx.db, orgId, async (tx) => {
     const row = await tx.maybe<any>(
-      `select s.*, ${SOURCE_JSON} as source from backlink_submissions s
+      `select s.*, ${SOURCE_JSON} as source, w.domain as website_domain from backlink_submissions s
+         join websites w on w.id = s.website_id
          left join backlink_sources src on src.id = s.source_id where s.id = $1`,
       [submissionId]
     );
@@ -255,7 +288,11 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
     });
   }
 
+  const ownPage = (u: string | null) => !!u && (isOnSite(u, s.website_domain) || isOnSite(u, s.target_url));
+  if (ownPage(liveUrl)) return rejectOwnSiteUrl(ctx, s, liveUrl);
+
   const v = await verifyLink(ctx.rt.fetcher, liveUrl, s.target_url);
+  if (ownPage(v.final_url)) return rejectOwnSiteUrl(ctx, s, `${liveUrl} (redirects to ${v.final_url})`);
 
   return tenant(ctx.db, orgId, async (tx) => {
     await tx.exec(
