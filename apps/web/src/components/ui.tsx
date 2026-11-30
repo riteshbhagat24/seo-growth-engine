@@ -50,8 +50,16 @@ export function Textarea({ className, ...p }: ComponentProps<"textarea">) {
   return <textarea className={cx("w-full px-3 py-2", control, className)} {...p} />;
 }
 
-export function Select({ className, ...p }: ComponentProps<"select">) {
-  return <select className={cx("h-9 px-3", control, className)} {...p} />;
+/**
+ * React applies an uncontrolled select's `defaultValue` only when it mounts, and
+ * a server-action form resets its fields to those defaults after every submit.
+ * Without the key, a form that saved a new value showed (and re-saved) the value
+ * the page first loaded with. Keying on `defaultValue` remounts the select when
+ * the saved value changes, so it shows what is stored.
+ */
+export function Select({ className, defaultValue, ...p }: ComponentProps<"select">) {
+  const key = defaultValue === undefined ? undefined : JSON.stringify(defaultValue);
+  return <select key={key} defaultValue={defaultValue} className={cx("h-9 px-3", control, className)} {...p} />;
 }
 
 export function Card({ className, children, id }: { className?: string; children: ReactNode; id?: string }) {
