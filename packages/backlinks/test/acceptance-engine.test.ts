@@ -595,6 +595,58 @@ describe("Backlink acquisition engine (acceptance)", () => {
     expect(closed).toMatchObject({ status: "done", resolution: { action: "auto_verified" } });
   }, 120_000);
 
+  test("Skip ends a waiting submission; a site refusing the crawler is reported once; no URL for 60 days gives up", async () => {
+    await registerTestDestination(a.orgId, a.owner.userId, dest, "listing-api-v1");
+    const reported = async (name: string, domain: string, liveUrl?: string) => {
+      const wId = await newWebsite(a, name, `https://${domain}/`, "manual");
+      await testDestCampaign(wId, name, ["listing-api-v1"]);
+      await runner.drain();
+      const s = await destSubmission(wId);
+      expect(s.status).toBe("MANUAL_ACTION_REQUIRED");
+      const t = await one(a.orgId, `select id from backlink_tasks where submission_id = $1 and status = 'open'`, [s.id]);
+      await resolveBacklinkTask(db, a.owner, a.access, t.id, { action: "submitted_manually", live_url: liveUrl });
+      await runner.drain();
+      return s.id as string;
+    };
+    const status = async (id: string) => (await one(a.orgId, `select status from backlink_submissions where id = $1`, [id])).status;
+    const openTasks = (id: string) => q(a.orgId, `select id, title, instructions from backlink_tasks where submission_id = $1 and status = 'open'`, [id]);
+    const queuedChecks = async (id: string) =>
+      Number((await worker.query(`select count(*) from jobs where status = 'queued' and payload ->> 'submission_id' = $1`, [id])).rows[0].count);
+
+    // Skip on "Report the published URL" ends the submission: later checks don't ask again.
+    const skipped = await reported("Iris Insights", "iris-insights.com");
+    for (let i = 0; i < 2; i++) {
+      await makeDue({ submissionId: skipped });
+      await runner.drain();
+    }
+    const [ask] = await openTasks(skipped);
+    expect(ask!.title).toBe(`Report the published URL for ${destDomain()}`);
+    await resolveBacklinkTask(db, a.owner, a.access, ask!.id, { action: "dismiss" });
+    expect(await status(skipped)).toBe("CANCELLED");
+    await makeDue({ submissionId: skipped });
+    await runner.drain();
+    expect(await openTasks(skipped)).toHaveLength(0);
+
+    // A page the site refuses to show the crawler (HTTP 403) is reported once and not retried for weeks.
+    const refused = await reported("Juniper Journals", "juniper-journals.com", `${dest.url}/members-only/juniper-journals`);
+    expect(await status(refused)).toBe("PENDING_VERIFICATION");
+    const [cant] = await openTasks(refused);
+    expect(cant!.title).toBe(`Can't check ${destDomain()} automatically`);
+    expect(cant!.instructions).toMatch(/HTTP 403.*can't be confirmed or counted/);
+    expect(await queuedChecks(refused)).toBe(0);
+    await resolveBacklinkTask(db, a.owner, a.access, cant!.id, { action: "dismiss" });
+    expect(await status(refused)).toBe("CANCELLED");
+
+    // Never given a URL: after 60 days it stops asking and is marked failed.
+    const stale = await reported("Kestrel Kits", "kestrel-kits.com");
+    await ownerInTenant(a.orgId, `update backlink_submissions set submitted_at = now() - interval '61 days' where id = $1`, [stale]);
+    await makeDue({ submissionId: stale });
+    await runner.drain();
+    expect(await status(stale)).toBe("FAILED");
+    expect(await openTasks(stale)).toHaveLength(0);
+    expect(await queuedChecks(stale)).toBe(0);
+  }, 180_000);
+
   test("worker_user still touches only the queue tables", async () => {
     await expect(worker.query("select count(*) from backlink_submissions")).rejects.toThrow(/permission denied/);
     await expect(worker.query("select count(*) from business_profiles")).rejects.toThrow(/permission denied/);

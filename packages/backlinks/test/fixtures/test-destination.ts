@@ -17,6 +17,7 @@
  *   GET  /api/v1/listings/:id
  *   POST /wp-json/wp/v2/posts   WordPress-compatible draft endpoint (Basic auth; drafts only)
  *   POST /admin/...             moderator actions (x-admin-token): approve, remove, set rel, fail-next
+ *   GET  /members-only/*        403 to every visitor, like a site whose bot protection refuses crawlers
  *   Security fixtures: /big, /gzip-bomb, /redirect-private, /redirect-loop, /slow, /private/*
  */
 import http from "node:http";
@@ -231,6 +232,7 @@ export async function startTestDestination(opts: DestinationOptions = {}): Promi
           200,
           page("Contact", `<h1>Contact</h1><p>Editor: <a href="mailto:editor@sge-test-directory.invalid">editor@sge-test-directory.invalid</a></p>`)
         );
+      if (req.method === "GET" && p.startsWith("/members-only/")) return send(403, page("Access denied", "<h1>Access denied</h1>"));
       if (req.method === "GET" && p.startsWith("/category/"))
         return send(200, page("Category", `<h1>Category</h1><p>Listings in this category.</p>`));
       if (req.method === "GET" && p === "/listings") {

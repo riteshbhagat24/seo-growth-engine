@@ -95,6 +95,9 @@ export async function verifyLink(fetcher: Fetcher, sourceUrl: string, targetUrl:
   base.http_status = res.status;
   base.final_url = res.url;
   base.redirect_chain = res.redirects;
+  // 401/403: the site refuses automated visitors (bot protection), which says nothing about whether the page exists.
+  if (res.status === 401 || res.status === 403)
+    return { ...base, result: "blocked_by_policy", error: `HTTP ${res.status}: the site refuses automated visits` };
   if (res.status >= 400) return { ...base, result: "page_unavailable", error: `HTTP ${res.status}` };
   const page = extractPage(res.text, res.url, res.headers as Record<string, unknown>);
   base.page_noindex = page.noindex;
@@ -300,6 +303,21 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
   }
   if (!liveUrl) {
     return tenant(ctx.db, orgId, async (tx) => {
+      const ageDays = s.submitted_at ? (Date.now() - new Date(s.submitted_at).getTime()) / 86400000 : 0;
+      if (s.status === "PENDING_VERIFICATION" && ageDays > PENDING_GIVE_UP_DAYS) {
+        await transition(tx, s.id, "FAILED", {
+          actorType: "worker",
+          actorId: ctx.workerId,
+          message: `No published URL found or reported within ${PENDING_GIVE_UP_DAYS} days`,
+          patch: { error_message: "not published" }
+        });
+        await tx.exec(
+          `update backlink_tasks set status = 'done', completed_at = now(), resolution = $2
+            where submission_id = $1 and task_type = 'manual_review' and status in ('open','in_progress')`,
+          [s.id, JSON.stringify({ action: "expired" })]
+        );
+        return { status: "FAILED", waiting_for: null };
+      }
       const checks = await tx.one<{ n: number }>(
         `select count(*) as n from backlink_submission_events where submission_id = $1 and message like 'No published URL known%'`,
         [s.id]
@@ -442,9 +460,14 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
         campaignId: s.campaign_id,
         submissionId: s.id,
         type: "manual_review",
-        title: `Verify ${s.destination_domain} manually`,
-        instructions: `The crawler is not permitted to fetch ${liveUrl} (${v.error}). It is not counted as verified.`
+        title: `Can't check ${s.destination_domain} automatically`,
+        instructions:
+          cur.status === "PENDING_VERIFICATION"
+            ? `${s.destination_domain} doesn't let the crawler read ${liveUrl} (${v.error}), so this link can't be confirmed or counted as a backlink, and it won't be checked again. Add a different URL if this one is wrong, or choose Skip to close it.`
+            : `${s.destination_domain} no longer lets the crawler read ${liveUrl} (${v.error}). The link stays as it was and is checked again weekly.`
       });
+      // A link that already counted keeps being monitored; one never confirmed waits for the user instead of being retried.
+      if (cur.status !== "PENDING_VERIFICATION") await scheduleVerify(tx, s, recheckOverride ?? 7 * 86400, `weekly:${now.toISOString().slice(0, 10)}`);
       return { result: v.result };
     }
 
