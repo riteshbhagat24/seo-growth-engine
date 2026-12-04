@@ -165,7 +165,8 @@ export async function resolveTask(tx: Tx, taskId: string, userId: string, r: Tas
         status = "SUBMISSION_QUEUED";
       }
     } else if (r.action === "dismiss") {
-      if (["MANUAL_ACTION_REQUIRED", "FAILED", "AWAITING_APPROVAL", "CONTENT_READY"].includes(s.status)) {
+      // Skipping a submission that waits for its published URL ends it, so its checks stop asking again.
+      if (["MANUAL_ACTION_REQUIRED", "FAILED", "AWAITING_APPROVAL", "CONTENT_READY", "PENDING_VERIFICATION"].includes(s.status)) {
         await transition(tx, s.id, "CANCELLED", { actorType: "user", actorId: userId, message: `Task dismissed${r.note ? `: ${r.note}` : ""}` });
         status = "CANCELLED";
       }

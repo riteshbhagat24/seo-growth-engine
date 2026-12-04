@@ -36,7 +36,8 @@ export const TRANSITIONS: Record<SubmissionState, SubmissionState[]> = {
   SUBMISSION_QUEUED: ["SUBMITTING", "MANUAL_ACTION_REQUIRED", "CANCELLED", "FAILED"],
   SUBMITTING: ["SUBMITTED", "FAILED", "REJECTED", "MANUAL_ACTION_REQUIRED", "SUBMISSION_QUEUED"],
   SUBMITTED: ["PENDING_VERIFICATION", "PUBLISHED", "REJECTED"],
-  PENDING_VERIFICATION: ["PUBLISHED", "VERIFIED", "REJECTED", "FAILED"],
+  // CANCELLED: the user skipped a submission still waiting for (or unverifiable at) its published URL.
+  PENDING_VERIFICATION: ["PUBLISHED", "VERIFIED", "REJECTED", "FAILED", "CANCELLED"],
   PUBLISHED: ["VERIFIED", "LOST", "PENDING_VERIFICATION"],
   // PENDING_VERIFICATION: the verified page turned out to be on the website's own site, so it never counted.
   VERIFIED: ["LOST", "PENDING_VERIFICATION"],

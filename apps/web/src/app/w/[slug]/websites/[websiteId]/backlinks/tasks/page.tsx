@@ -24,7 +24,7 @@ const OPTIONS: Record<string, [string, string][]> = {
 };
 
 /** A submission that was already reported and is waiting for its published URL can only be given one, or skipped. */
-const AWAITING_URL: [string, string][] = [["submitted_manually", "Add the listing URL"], ["dismiss", "Skip"]];
+const AWAITING_URL: [string, string][] = [["submitted_manually", "Add the listing URL"], ["dismiss", "Skip: stop checking this site"]];
 
 const optionsFor = (t: { task_type: string; submission_status: string | null }) =>
   t.submission_status === "PENDING_VERIFICATION" ? AWAITING_URL : (OPTIONS[t.task_type] ?? [["dismiss", "Done"]]);
