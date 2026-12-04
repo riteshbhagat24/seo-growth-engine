@@ -18,6 +18,7 @@ import { transition, recordEvent } from "../submissions/state";
 import { BACKLINK_JOBS, enqueueJob, type EngineJobContext } from "../jobs";
 import { createTask, SOURCE_JSON } from "../pipeline/common";
 import { sourceCredentials } from "../pipeline/executor";
+import { listingCandidates } from "./discover";
 
 export interface VerificationResult {
   result: "link_found" | "link_missing" | "page_unavailable" | "blocked_by_robots" | "blocked_by_policy" | "error";
@@ -32,6 +33,8 @@ export interface VerificationResult {
   is_ugc: boolean | null;
   page_noindex: boolean | null;
   via_redirect: boolean;
+  /** False when the page links to the website but not to the target page (directories usually take one URL: the homepage). */
+  target_page_linked: boolean | null;
   error: string | null;
 }
 
@@ -75,6 +78,7 @@ export async function verifyLink(fetcher: Fetcher, sourceUrl: string, targetUrl:
     is_ugc: null,
     page_noindex: null,
     via_redirect: false,
+    target_page_linked: null,
     error: null
   };
   let res;
@@ -94,14 +98,15 @@ export async function verifyLink(fetcher: Fetcher, sourceUrl: string, targetUrl:
   if (res.status >= 400) return { ...base, result: "page_unavailable", error: `HTTP ${res.status}` };
   const page = extractPage(res.text, res.url, res.headers as Record<string, unknown>);
   base.page_noindex = page.noindex;
-  let best: { l: (typeof page.links)[number]; kind: "direct" | "redirect" } | null = null;
+  // Best match first: the target page itself, then a redirect-wrapped link to the site, then any other page of the
+  // site (a directory listing usually links to the homepage whatever page the campaign targets).
+  const rank = { direct: 3, redirect: 2, site: 1 } as const;
+  const site = domainOf(targetUrl);
+  let best: { l: (typeof page.links)[number]; kind: keyof typeof rank } | null = null;
   for (const l of page.links) {
-    const kind = linkMatchesTarget(l.href, targetUrl);
-    if (kind === "direct") {
-      best = { l, kind };
-      break;
-    }
-    if (kind === "redirect" && !best) best = { l, kind };
+    const kind = linkMatchesTarget(l.href, targetUrl) ?? (isOnSite(l.href, site) ? "site" : null);
+    if (kind && (!best || rank[kind] > rank[best.kind])) best = { l, kind };
+    if (kind === "direct") break;
   }
   if (!best) return { ...base, result: "link_missing" };
   const rel = best.l.rel;
@@ -114,7 +119,8 @@ export async function verifyLink(fetcher: Fetcher, sourceUrl: string, targetUrl:
     is_nofollow: rel.includes("nofollow") || page.nofollowAll,
     is_sponsored: rel.includes("sponsored"),
     is_ugc: rel.includes("ugc"),
-    via_redirect: best.kind === "redirect"
+    via_redirect: best.kind === "redirect",
+    target_page_linked: best.kind === "direct"
   };
 }
 
@@ -236,8 +242,9 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
   const orgId = ctx.job.organization_id;
   const s = await tenant(ctx.db, orgId, async (tx) => {
     const row = await tx.maybe<any>(
-      `select s.*, ${SOURCE_JSON} as source, w.domain as website_domain from backlink_submissions s
+      `select s.*, ${SOURCE_JSON} as source, w.domain as website_domain, bp.business_name from backlink_submissions s
          join websites w on w.id = s.website_id
+         left join business_profiles bp on bp.website_id = s.website_id
          left join backlink_sources src on src.id = s.source_id where s.id = $1`,
       [submissionId]
     );
@@ -265,6 +272,32 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
       }
     }
   }
+
+  const ownPage = (u: string | null) => !!u && (isOnSite(u, s.website_domain) || isOnSite(u, s.target_url));
+
+  // No URL reported: look for the listing where this destination publishes profiles before asking a person.
+  let found: VerificationResult | null = null;
+  if (!liveUrl) {
+    const candidates = listingCandidates({
+      destinationDomain: s.destination_domain,
+      configured: s.source?.api_config?.profile_urls,
+      businessName: s.business_name,
+      websiteDomain: s.website_domain
+    });
+    for (const url of candidates) {
+      const v = await verifyLink(ctx.rt.fetcher, url, s.target_url);
+      if (v.result === "link_found" && !ownPage(v.final_url)) {
+        found = v;
+        liveUrl = v.final_url ?? url;
+        break;
+      }
+    }
+    if (liveUrl)
+      await tenant(ctx.db, orgId, async (tx) => {
+        await tx.exec(`update backlink_submissions set live_url = $2 where id = $1`, [s.id, liveUrl]);
+        await recordEvent(tx, s.id, { actorType: "worker", actorId: ctx.workerId, message: `Found the listing at ${liveUrl}` });
+      });
+  }
   if (!liveUrl) {
     return tenant(ctx.db, orgId, async (tx) => {
       const checks = await tx.one<{ n: number }>(
@@ -288,10 +321,9 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
     });
   }
 
-  const ownPage = (u: string | null) => !!u && (isOnSite(u, s.website_domain) || isOnSite(u, s.target_url));
   if (ownPage(liveUrl)) return rejectOwnSiteUrl(ctx, s, liveUrl);
 
-  const v = await verifyLink(ctx.rt.fetcher, liveUrl, s.target_url);
+  const v = found ?? (await verifyLink(ctx.rt.fetcher, liveUrl, s.target_url));
   if (ownPage(v.final_url)) return rejectOwnSiteUrl(ctx, s, `${liveUrl} (redirects to ${v.final_url})`);
 
   return tenant(ctx.db, orgId, async (tx) => {
@@ -327,7 +359,8 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
       anchor_text: v.anchor_text,
       via_redirect: v.via_redirect,
       page_noindex: v.page_noindex,
-      href: v.link_href
+      href: v.link_href,
+      target_page_linked: v.target_page_linked
     };
     const cur = await tx.one<{
       status: string;
@@ -356,7 +389,9 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
         await transition(tx, s.id, "VERIFIED", {
           actorType: "worker",
           actorId: ctx.workerId,
-          message: `Backlink verified (anchor "${v.anchor_text}", rel=[${v.rel.join(" ") || "none"}])`,
+          message: `Backlink verified (anchor "${v.anchor_text}", rel=[${v.rel.join(" ") || "none"}])${
+            v.target_page_linked === false ? `; it links to ${v.link_href}, not ${s.target_url}` : ""
+          }`,
           patch,
           data: attrs
         });
@@ -389,8 +424,14 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
           data: attrs
         });
       }
+      // The backlink is confirmed, so any open request to report or check its URL is moot.
+      await tx.exec(
+        `update backlink_tasks set status = 'done', completed_at = now(), resolution = $2
+          where submission_id = $1 and task_type = 'manual_review' and status in ('open','in_progress')`,
+        [s.id, JSON.stringify({ action: "auto_verified", live_url: liveUrl })]
+      );
       await scheduleVerify(tx, s, recheckOverride ?? 7 * 86400, `weekly:${now.toISOString().slice(0, 10)}`);
-      return { result: v.result, status: "VERIFIED", attrs };
+      return { result: v.result, status: "VERIFIED", attrs, ...(found ? { found: liveUrl } : {}) };
     }
 
     if (v.result === "blocked_by_robots" || v.result === "blocked_by_policy") {

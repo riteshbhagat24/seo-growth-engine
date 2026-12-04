@@ -12,6 +12,7 @@
  *   GET  /submit-captcha        form protected by a reCAPTCHA-style widget (engine must pause for a human)
  *   POST /submit, /submit-captcha
  *   GET  /listing/:id           published listing page with the backlink (only once approved)
+ *   GET  /company/:slug         the same page at a profile URL built from the business name ("Acme Labs" -> acme-labs)
  *   POST /api/v1/listings       official API (Bearer token, Idempotency-Key, 409 duplicates, fail-next injection)
  *   GET  /api/v1/listings/:id
  *   POST /wp-json/wp/v2/posts   WordPress-compatible draft endpoint (Basic auth; drafts only)
@@ -240,8 +241,12 @@ export async function startTestDestination(opts: DestinationOptions = {}): Promi
         return send(200, page("Listings", `<h1>Listings</h1><ul>${items}</ul>`));
       }
       const lm = p.match(/^\/listing\/(\d+)$/);
-      if (req.method === "GET" && lm) {
-        const l = state.listings.find((x) => x.id === Number(lm[1]));
+      const cm = p.match(/^\/company\/([a-z0-9-]+)$/);
+      if (req.method === "GET" && (lm || cm)) {
+        const slug = (n: string) => n.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("-");
+        const l = lm
+          ? state.listings.find((x) => x.id === Number(lm[1]))
+          : state.listings.find((x) => x.status !== "removed" && slug(x.business_name) === cm![1]);
         if (!l || l.status === "pending") return send(404, page("Not found", "<h1>Listing not found</h1>"));
         if (l.status === "removed") return send(410, page("Removed", "<h1>This listing has been removed</h1>"));
         const rel = l.rel ? ` rel="${esc(l.rel)}"` : "";

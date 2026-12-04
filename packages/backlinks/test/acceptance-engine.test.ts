@@ -546,6 +546,55 @@ describe("Backlink acquisition engine (acceptance)", () => {
     expect(s.live_url).toBe(listing.listing_url);
   }, 120_000);
 
+  test("a manual submission reported without a URL is found at the destination's profile URL and verified", async () => {
+    const wId = await newWebsite(a, "Hollow Harbor", "https://hollow-harbor.com/", "manual");
+    const sourceId = await registerTestDestination(a.orgId, a.owner.userId, dest, "listing-api-v1");
+    await ownerInTenant(a.orgId, `update backlink_sources set api_config = api_config || $2::jsonb where id = $1`, [
+      sourceId,
+      JSON.stringify({ profile_urls: [`${dest.url}/company/{slug}`] })
+    ]);
+    await testDestCampaign(wId, "Auto-find", ["listing-api-v1"]);
+    await runner.drain();
+    let s = await destSubmission(wId);
+    expect(s.status).toBe("MANUAL_ACTION_REQUIRED");
+    expect(s.target_url).toBe("https://hollow-harbor.com/analytics");
+    const task = await one(a.orgId, `select id from backlink_tasks where submission_id = $1 and status = 'open'`, [s.id]);
+
+    // Reported as submitted, no URL, nothing published yet: each check looks, finds nothing, and after a few asks a person.
+    await resolveBacklinkTask(db, a.owner, a.access, task.id, { action: "submitted_manually" });
+    await runner.drain();
+    for (let i = 0; i < 2; i++) {
+      await makeDue({ submissionId: s.id });
+      await runner.drain();
+    }
+    s = await destSubmission(wId);
+    expect([s.status, s.live_url]).toEqual(["PENDING_VERIFICATION", null]);
+    const ask = await one(a.orgId, `select id, title from backlink_tasks where submission_id = $1 and status = 'open'`, [s.id]);
+    expect(ask.title).toBe(`Report the published URL for ${destDomain()}`);
+
+    // The destination publishes it at /company/hollow-harbor, linking the homepage rather than the campaign's target page.
+    const res = await fetch(`${dest.url}/api/v1/listings`, {
+      method: "POST",
+      headers: { authorization: "Bearer test-api-token", "content-type": "application/json" },
+      body: JSON.stringify({ business_name: "Hollow Harbor", website_url: "https://hollow-harbor.com/", contact_email: "hello@hollow-harbor.com" })
+    });
+    const listing = (await res.json()) as { id: number };
+    await admin(dest, `/admin/listings/${listing.id}/approve`);
+    await makeDue({ submissionId: s.id });
+    await runner.drain();
+
+    s = await destSubmission(wId);
+    expect(s.status).toBe("VERIFIED");
+    expect(s.live_url).toBe(`${dest.url}/company/hollow-harbor`);
+    expect(s.link_attributes).toMatchObject({ href: "https://hollow-harbor.com/", target_page_linked: false });
+    const msgs = (await events(s.id)).map((e) => e.message ?? "");
+    expect(msgs).toContain(`Found the listing at ${dest.url}/company/hollow-harbor`);
+    expect(msgs.some((m) => m.includes("links to https://hollow-harbor.com/, not https://hollow-harbor.com/analytics"))).toBe(true);
+    // The request for the URL is closed: nobody is asked for what the engine found.
+    const closed = await one(a.orgId, `select status, resolution from backlink_tasks where id = $1`, [ask.id]);
+    expect(closed).toMatchObject({ status: "done", resolution: { action: "auto_verified" } });
+  }, 120_000);
+
   test("worker_user still touches only the queue tables", async () => {
     await expect(worker.query("select count(*) from backlink_submissions")).rejects.toThrow(/permission denied/);
     await expect(worker.query("select count(*) from business_profiles")).rejects.toThrow(/permission denied/);

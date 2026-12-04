@@ -10,6 +10,7 @@ import { canTransition, TRANSITIONS } from "../src/submissions/state";
 import { cleanSiteName, factCheck, renderAsset, similarity, type BusinessProfile } from "../src/assets/generator";
 import { competitorCsvCandidates, csvCandidates, expansionCandidates, inferType, searchQueryTemplates } from "../src/discovery/discovery";
 import { linkMatchesTarget, diagnose } from "../src/verification/verify";
+import { listingCandidates, nameSlugs } from "../src/verification/discover";
 import { autopilotDecision } from "../src/pipeline/common";
 import { ADAPTERS, isAutomationSupported } from "../src/adapters/registry";
 import { isRetryable, PermanentError, RetryableError } from "../src/errors";
@@ -347,6 +348,32 @@ describe("Verification matching", () => {
     expect(linkMatchesTarget("https://dir.example/out?url=https%3A%2F%2Fbrightlane.example%2F", "https://brightlane.example/")).toBe("redirect");
     expect(linkMatchesTarget("https://brightlane.example/pricing", "https://brightlane.example/analytics")).toBeNull();
     expect(diagnose({ result: "page_unavailable" } as any)).toBe("page_gone");
+  });
+});
+
+describe("Listing discovery", () => {
+  test("business-name slugs", () => {
+    expect(nameSlugs("Futuready Media", "futureadymedia.com")).toEqual(["futuready-media", "futureadymedia"]);
+    expect(nameSlugs("Orange Videos", "www.orangevideos.in")).toEqual(["orange-videos", "orangevideos"]);
+    expect(nameSlugs("Café & Co.", "cafeandco.example")).toEqual(["cafe-and-co", "cafeandco"]);
+    expect(nameSlugs(null, "brightlane.example")).toEqual(["brightlane"]);
+  });
+
+  test("profile URLs for known destinations, a source's own patterns, and none for unknown ones", () => {
+    const base = { businessName: "Futuready Media", websiteDomain: "www.futureadymedia.com" };
+    expect(listingCandidates({ ...base, destinationDomain: "www.about.me" })).toEqual([
+      "https://about.me/futuready-media",
+      "https://about.me/futureadymedia"
+    ]);
+    expect(listingCandidates({ ...base, destinationDomain: "business.trustpilot.com" })).toEqual([
+      "https://www.trustpilot.com/review/futureadymedia.com"
+    ]);
+    expect(
+      listingCandidates({ ...base, destinationDomain: "about.me", configured: ["https://dir.example/biz/{slug}", "javascript:alert(1)", 7] })
+    ).toEqual(["https://dir.example/biz/futuready-media", "https://dir.example/biz/futureadymedia"]);
+    expect(listingCandidates({ ...base, destinationDomain: "unknown.example" })).toEqual([]);
+    const many = listingCandidates({ ...base, destinationDomain: "x.example", configured: ["https://a.example/{slug}", "https://b.example/{slug}", "https://c.example/{slug}", "https://d.example/{slug}"] });
+    expect(many).toHaveLength(6);
   });
 });
 
