@@ -10,6 +10,9 @@ import { runTick } from "@sge/jobs";
  * Worker entry point.
  *   pnpm --filter @sge/worker start   long-running (VPS / container)
  *   pnpm --filter @sge/worker once    one bounded batch, for cPanel cron
+ *
+ * WORKER_JOB_TYPES (comma-separated) limits the job types this worker claims, e.g. "backlinks.verify_browser" for a
+ * machine that only adds browser checks to a deployment whose other jobs run elsewhere (Vercel cron).
  */
 const ONCE = process.argv.includes("--once");
 const BUDGET_MS = Number(process.env.WORKER_TICK_BUDGET_MS ?? 240_000); // < 5-minute cron interval
@@ -29,6 +32,12 @@ async function main() {
   // Set BACKLINKS_BROWSER=off where it isn't installed: browser jobs then wait for a worker that has it.
   const browser = process.env.BACKLINKS_BROWSER !== "off";
   const handlers = { ...jobHandlers({ psiApiKey: env.PSI_API_KEY }), ...backlinkJobHandlers({ browser, workerId: WORKER_ID }) };
+  const only = (process.env.WORKER_JOB_TYPES ?? "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const unknown = only.filter((t) => !(t in handlers));
+  if (unknown.length) throw new Error(`WORKER_JOB_TYPES lists job types this worker can't run: ${unknown.join(", ")}`);
   const tick = () =>
     runTick({
       workerDb,
@@ -40,10 +49,12 @@ async function main() {
       concurrency: Number(process.env.WORKER_CONCURRENCY ?? 4),
       perOrgConcurrency: 2,
       // Without a browser, leave browser jobs queued for a worker that has one (instead of failing them).
-      types: browser ? undefined : Object.keys(handlers),
+      types: only.length ? only : browser ? undefined : Object.keys(handlers),
+      // A worker limited to some job types leaves recurring schedules to the main scheduler.
+      runSchedules: only.length === 0,
       log
     });
-  log("worker started", { mode: ONCE ? "once" : "daemon", budgetMs: BUDGET_MS, backlinkBrowser: browser });
+  log("worker started", { mode: ONCE ? "once" : "daemon", budgetMs: BUDGET_MS, backlinkBrowser: browser, jobTypes: only.length ? only : "all" });
 
   const close = async () => {
     await getPool(env.WORKER_DATABASE_URL!).end();

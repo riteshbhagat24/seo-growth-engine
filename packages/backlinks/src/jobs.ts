@@ -16,6 +16,8 @@ export const BACKLINK_JOBS = {
   /** Browser-form submissions: only claimed by a worker that has Chromium. */
   executeBrowser: "backlinks.execute_browser",
   verify: "backlinks.verify",
+  /** Verification of a page whose links are added by scripts: only claimed by a worker that has Chromium. */
+  verifyBrowser: "backlinks.verify_browser",
   /** Daily per-website schedule: plan, weekly discovery and re-verification, follow-up reminders. */
   tick: "backlinks.tick"
 } as const;
@@ -28,6 +30,7 @@ export const BACKLINK_JOB_LABEL: Record<BacklinkJobType, string> = {
   [BACKLINK_JOBS.execute]: "Backlink submission",
   [BACKLINK_JOBS.executeBrowser]: "Backlink submission (browser)",
   [BACKLINK_JOBS.verify]: "Backlink verification",
+  [BACKLINK_JOBS.verifyBrowser]: "Backlink verification (browser)",
   [BACKLINK_JOBS.tick]: "Backlink schedule"
 };
 

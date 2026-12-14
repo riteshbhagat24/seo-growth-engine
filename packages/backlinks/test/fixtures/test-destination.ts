@@ -18,6 +18,8 @@
  *   POST /wp-json/wp/v2/posts   WordPress-compatible draft endpoint (Basic auth; drafts only)
  *   POST /admin/...             moderator actions (x-admin-token): approve, remove, set rel, fail-next
  *   GET  /members-only/*        403 to every visitor, like a site whose bot protection refuses crawlers
+ *   GET  /app/:slug?website=    a profile built by JavaScript: the website is in JSON page data, a script adds the link
+ *   GET  /data-only/:slug?website=  the website is in the page data, but nothing shows it as a link
  *   Security fixtures: /big, /gzip-bomb, /redirect-private, /redirect-loop, /slow, /private/*
  */
 import http from "node:http";
@@ -233,6 +235,24 @@ export async function startTestDestination(opts: DestinationOptions = {}): Promi
           page("Contact", `<h1>Contact</h1><p>Editor: <a href="mailto:editor@sge-test-directory.invalid">editor@sge-test-directory.invalid</a></p>`)
         );
       if (req.method === "GET" && p.startsWith("/members-only/")) return send(403, page("Access denied", "<h1>Access denied</h1>"));
+      const spa = p.match(/^\/(app|data-only)\/([a-z0-9-]+)$/);
+      if (req.method === "GET" && spa) {
+        const slug = spa[2]!;
+        // Page data the way single-page apps embed it: JSON with escaped slashes.
+        const data = JSON.stringify({ profile: { slug, website: url.searchParams.get("website") ?? "" } })
+          .replace(/</g, "\\u003c")
+          .replace(/\//g, "\\/");
+        const show =
+          spa[1] === "app"
+            ? `<script>const d = JSON.parse(document.getElementById("page-data").textContent).profile;
+               const a = document.createElement("a"); a.href = d.website; a.rel = "nofollow noopener"; a.textContent = "Visit website";
+               document.getElementById("profile").appendChild(a);</script>`
+            : "";
+        return send(
+          200,
+          page(slug, `<article id="profile"><h1>${esc(slug)}</h1></article><script id="page-data" type="application/json">${data}</script>${show}`)
+        );
+      }
       if (req.method === "GET" && p.startsWith("/category/"))
         return send(200, page("Category", `<h1>Category</h1><p>Listings in this category.</p>`));
       if (req.method === "GET" && p === "/listings") {

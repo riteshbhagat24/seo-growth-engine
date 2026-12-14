@@ -647,6 +647,64 @@ describe("Backlink acquisition engine (acceptance)", () => {
     expect(await queuedChecks(stale)).toBe(0);
   }, 180_000);
 
+  test("a link that only the page's scripts add is checked in a browser; an address in page data alone never counts", async () => {
+    await registerTestDestination(a.orgId, a.owner.userId, dest, "listing-api-v1");
+    // The web app's tick: no browser, so it never claims browser jobs.
+    const web = new TestRunner(testRuntime(dest, { browser: false }), "web");
+    const browserChecks = () => runner.drain({ types: [BACKLINK_JOBS.verifyBrowser] });
+    const reported = async (name: string, domain: string, path: string) => {
+      const wId = await newWebsite(a, name, `https://${domain}/`, "manual");
+      await testDestCampaign(wId, name, ["listing-api-v1"]);
+      await web.drain();
+      const s = await destSubmission(wId);
+      const t = await one(a.orgId, `select id from backlink_tasks where submission_id = $1 and status = 'open'`, [s.id]);
+      const liveUrl = `${dest.url}${path}?website=${encodeURIComponent(`https://www.${domain}/`)}`;
+      await resolveBacklinkTask(db, a.owner, a.access, t.id, { action: "submitted_manually", live_url: liveUrl });
+      await web.drain();
+      return s.id as string;
+    };
+    const sub = (id: string) => one(a.orgId, `select status, link_attributes, consecutive_misses from backlink_submissions where id = $1`, [id]);
+    const checks = (id: string) => q<{ result: string }>(a.orgId, `select result from backlink_verifications where submission_id = $1 order by checked_at`, [id]);
+    const queued = async (id: string, type: string) =>
+      Number(
+        (await worker.query(`select count(*) from jobs where status = 'queued' and type = $2 and payload ->> 'submission_id' = $1`, [id, type])).rows[0]
+          .count
+      );
+
+    // The profile's link is added by a script from the page's JSON data. Without a browser nothing is recorded as
+    // missing: the check waits for the browser worker.
+    const scripted = await reported("Lantern Labs", "lantern-labs.com", "/app/lantern-labs");
+    expect((await sub(scripted)).status).toBe("PENDING_VERIFICATION");
+    expect(await checks(scripted)).toHaveLength(0);
+    expect((await events(scripted)).some((e) => (e.message ?? "").endsWith("adds its links with scripts: waiting for a browser check"))).toBe(true);
+    expect(await queued(scripted, BACKLINK_JOBS.verifyBrowser)).toBe(1);
+
+    // The browser worker renders the page and finds the link the script added.
+    await browserChecks();
+    let s = await sub(scripted);
+    expect(s.status).toBe("VERIFIED");
+    expect(s.link_attributes).toMatchObject({ href: "https://www.lantern-labs.com/", nofollow: true, rendered: true });
+    expect((await events(scripted)).some((e) => (e.message ?? "").includes("checked in a browser"))).toBe(true);
+
+    // The weekly re-check goes through the browser again and is never counted as a miss.
+    await makeDue({ submissionId: scripted });
+    await web.drain();
+    expect(await queued(scripted, BACKLINK_JOBS.verifyBrowser)).toBe(1);
+    expect((await sub(scripted)).consecutive_misses).toBe(0);
+    await browserChecks();
+    s = await sub(scripted);
+    expect([s.status, s.consecutive_misses]).toEqual(["VERIFIED", 0]);
+    expect((await checks(scripted)).map((c) => c.result)).toEqual(["link_found", "link_found"]);
+
+    // The website is in the page data but the page never shows it as a link: not a backlink.
+    const dataOnly = await reported("Marble Media", "marble-media.com", "/data-only/marble-media");
+    expect(await queued(dataOnly, BACKLINK_JOBS.verifyBrowser)).toBe(1);
+    await browserChecks();
+    expect((await sub(dataOnly)).status).toBe("PENDING_VERIFICATION");
+    expect((await checks(dataOnly)).map((c) => c.result)).toEqual(["link_missing"]);
+    expect(await queued(dataOnly, BACKLINK_JOBS.verify)).toBe(1); // checked again later, as any page not yet showing the link
+  }, 180_000);
+
   test("worker_user still touches only the queue tables", async () => {
     await expect(worker.query("select count(*) from backlink_submissions")).rejects.toThrow(/permission denied/);
     await expect(worker.query("select count(*) from business_profiles")).rejects.toThrow(/permission denied/);
