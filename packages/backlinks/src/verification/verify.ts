@@ -7,8 +7,10 @@
  * Only a crawler-confirmed link moves a submission to VERIFIED. Two consecutive misses mark it LOST and
  * open a recovery campaign with a diagnosis and an approval-gated recovery email.
  */
+import * as cheerio from "cheerio";
 import { tenant, type SqlTx as Tx } from "../sql";
 import { extractPage } from "../net/html";
+import { renderPage, type PageRenderer } from "../browser/render";
 import type { Fetcher } from "../net/fetcher";
 import { PolicyBlockedError } from "../net/policy";
 import { domainOf, isOnSite, tryParseUrl } from "../net/url";
@@ -35,7 +37,43 @@ export interface VerificationResult {
   via_redirect: boolean;
   /** False when the page links to the website but not to the target page (directories usually take one URL: the homepage). */
   target_page_linked: boolean | null;
+  /** This check ran the page's scripts in a browser (the HTML alone had no link). */
+  rendered: boolean;
+  /**
+   * No link in the HTML, but the page's script data mentions the website: only a browser can tell whether the scripts
+   * show it as a link (some sites keep the address in their data without displaying it).
+   */
+  needs_browser: boolean;
   error: string | null;
+}
+
+/** True when a script on the page (inline code or JSON page data) contains a URL on `site`. */
+export function scriptsMentionSite(html: string, site: string): boolean {
+  const $ = cheerio.load(html);
+  const scripts = $("script")
+    .map((_, el) => $(el).html() ?? "")
+    .get()
+    .join("\n")
+    // JSON may escape a slash as \/ or as \u002F.
+    .replace(/\\u002f/gi, "/")
+    .replace(/\\\//g, "/");
+  for (const m of scripts.matchAll(/https?:\/\/[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?/gi)) if (isOnSite(m[0], site)) return true;
+  return false;
+}
+
+type Match = { l: ReturnType<typeof extractPage>["links"][number]; kind: "direct" | "redirect" | "site" };
+
+/** Best match first: the target page itself, then a redirect-wrapped link to the site, then any other page of the site. */
+function bestLink(links: Match["l"][], targetUrl: string): Match | null {
+  const rank = { direct: 3, redirect: 2, site: 1 } as const;
+  const site = domainOf(targetUrl);
+  let best: Match | null = null;
+  for (const l of links) {
+    const kind = linkMatchesTarget(l.href, targetUrl) ?? (isOnSite(l.href, site) ? "site" : null);
+    if (kind && (!best || rank[kind] > rank[best.kind])) best = { l, kind };
+    if (kind === "direct") break;
+  }
+  return best;
 }
 
 function pathOf(u: string): string {
@@ -64,7 +102,16 @@ export function linkMatchesTarget(href: string, target: string): "direct" | "red
   return null;
 }
 
-export async function verifyLink(fetcher: Fetcher, sourceUrl: string, targetUrl: string): Promise<VerificationResult> {
+/**
+ * `render` (only where a browser is available) is used when the HTML has no link but the page's scripts mention the
+ * website: the page is then opened in Chromium and the links its scripts add are checked too.
+ */
+export async function verifyLink(
+  fetcher: Fetcher,
+  sourceUrl: string,
+  targetUrl: string,
+  opts: { render?: PageRenderer } = {}
+): Promise<VerificationResult> {
   const base: VerificationResult = {
     result: "error",
     http_status: null,
@@ -79,6 +126,8 @@ export async function verifyLink(fetcher: Fetcher, sourceUrl: string, targetUrl:
     page_noindex: null,
     via_redirect: false,
     target_page_linked: null,
+    rendered: false,
+    needs_browser: false,
     error: null
   };
   let res;
@@ -101,15 +150,16 @@ export async function verifyLink(fetcher: Fetcher, sourceUrl: string, targetUrl:
   if (res.status >= 400) return { ...base, result: "page_unavailable", error: `HTTP ${res.status}` };
   const page = extractPage(res.text, res.url, res.headers as Record<string, unknown>);
   base.page_noindex = page.noindex;
-  // Best match first: the target page itself, then a redirect-wrapped link to the site, then any other page of the
-  // site (a directory listing usually links to the homepage whatever page the campaign targets).
-  const rank = { direct: 3, redirect: 2, site: 1 } as const;
-  const site = domainOf(targetUrl);
-  let best: { l: (typeof page.links)[number]; kind: keyof typeof rank } | null = null;
-  for (const l of page.links) {
-    const kind = linkMatchesTarget(l.href, targetUrl) ?? (isOnSite(l.href, site) ? "site" : null);
-    if (kind && (!best || rank[kind] > rank[best.kind])) best = { l, kind };
-    if (kind === "direct") break;
+  // A directory listing usually links to the homepage whatever page the campaign targets, so any page of the site counts.
+  let best = bestLink(page.links, targetUrl);
+  if (!best && scriptsMentionSite(res.text, domainOf(targetUrl))) {
+    if (!opts.render) return { ...base, result: "link_missing", needs_browser: true };
+    const r = await opts.render(res.url);
+    base.rendered = true;
+    if (r.status === 401 || r.status === 403)
+      return { ...base, result: "blocked_by_policy", error: `HTTP ${r.status} in a browser: the site refuses automated visits` };
+    if (r.status >= 400) return { ...base, result: "page_unavailable", error: `HTTP ${r.status} in a browser` };
+    best = bestLink(extractPage(r.html, r.url).links, targetUrl);
   }
   if (!best) return { ...base, result: "link_missing" };
   const rel = best.l.rel;
@@ -240,6 +290,31 @@ async function rejectOwnSiteUrl(ctx: EngineJobContext, s: any, reported: string)
   });
 }
 
+/**
+ * The page's HTML has no link but its scripts mention the website. A process without a browser (the web app) can't
+ * tell more, so it queues the same check for the browser worker instead of recording a miss: a link that only scripts
+ * show must not be counted as missing (or lost). Until a browser worker runs, the check waits in the queue.
+ */
+async function deferToBrowser(ctx: EngineJobContext, s: any, liveUrl: string) {
+  return tenant(ctx.db, ctx.job.organization_id, async (tx) => {
+    const job = await enqueueJob(tx, {
+      organizationId: s.organization_id,
+      websiteId: s.website_id,
+      campaignId: s.campaign_id,
+      jobType: BACKLINK_JOBS.verifyBrowser,
+      payload: { ...ctx.job.payload, submission_id: s.id },
+      idempotencyKey: `verify_browser:${s.id}:${ctx.job.id}`
+    });
+    if (job.created)
+      await recordEvent(tx, s.id, {
+        actorType: "worker",
+        actorId: ctx.workerId,
+        message: `${liveUrl} adds its links with scripts: waiting for a browser check`
+      });
+    return { result: "needs_browser", status: s.status };
+  });
+}
+
 export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknown> {
   const { submission_id: submissionId, recheck_seconds: recheckOverride } = ctx.job.payload as { submission_id: string; recheck_seconds?: number };
   const orgId = ctx.job.organization_id;
@@ -341,8 +416,11 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
 
   if (ownPage(liveUrl)) return rejectOwnSiteUrl(ctx, s, liveUrl);
 
-  const v = found ?? (await verifyLink(ctx.rt.fetcher, liveUrl, s.target_url));
+  const render = ctx.rt.browser ? (u: string) => renderPage(u, ctx.rt.fetcher.policy) : undefined;
+  const v = found ?? (await verifyLink(ctx.rt.fetcher, liveUrl, s.target_url, { render }));
   if (ownPage(v.final_url)) return rejectOwnSiteUrl(ctx, s, `${liveUrl} (redirects to ${v.final_url})`);
+  // Here there is no browser: hand this check to a worker that has one, which records the result and schedules the next.
+  if (v.needs_browser) return deferToBrowser(ctx, s, liveUrl);
 
   return tenant(ctx.db, orgId, async (tx) => {
     await tx.exec(
@@ -378,7 +456,8 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
       via_redirect: v.via_redirect,
       page_noindex: v.page_noindex,
       href: v.link_href,
-      target_page_linked: v.target_page_linked
+      target_page_linked: v.target_page_linked,
+      rendered: v.rendered
     };
     const cur = await tx.one<{
       status: string;
@@ -409,7 +488,7 @@ export async function verifySubmissionJob(ctx: EngineJobContext): Promise<unknow
           actorId: ctx.workerId,
           message: `Backlink verified (anchor "${v.anchor_text}", rel=[${v.rel.join(" ") || "none"}])${
             v.target_page_linked === false ? `; it links to ${v.link_href}, not ${s.target_url}` : ""
-          }`,
+          }${v.rendered ? "; the page's scripts add the link, so it was checked in a browser" : ""}`,
           patch,
           data: attrs
         });

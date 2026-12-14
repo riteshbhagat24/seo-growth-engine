@@ -15,7 +15,7 @@ export interface BacklinkHandlerOptions extends BacklinkRuntimeOptions {
 }
 
 /**
- * Every backlink job type this process can run. Browser submissions are registered only when `browser` is on
+ * Every backlink job type this process can run. Browser submissions and checks are registered only when `browser` is on
  * (the long-running worker with Chromium); a web tick then claims only the types listed here.
  */
 export function backlinkJobHandlers(o: BacklinkHandlerOptions = {}): Record<string, JobHandler> {
@@ -29,6 +29,9 @@ export function backlinkJobHandlers(o: BacklinkHandlerOptions = {}): Record<stri
     [BACKLINK_JOBS.verify]: h(verifySubmissionJob),
     [BACKLINK_JOBS.tick]: h(websiteTickJob)
   };
-  if (rt.browser) handlers[BACKLINK_JOBS.executeBrowser] = h(executeSubmissionJob);
+  if (rt.browser) {
+    handlers[BACKLINK_JOBS.executeBrowser] = h(executeSubmissionJob);
+    handlers[BACKLINK_JOBS.verifyBrowser] = h(verifySubmissionJob);
+  }
   return handlers;
 }

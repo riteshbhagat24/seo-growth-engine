@@ -9,7 +9,7 @@ import { planFill, semanticFor } from "../src/adapters/form-fill";
 import { canTransition, TRANSITIONS } from "../src/submissions/state";
 import { cleanSiteName, factCheck, renderAsset, similarity, type BusinessProfile } from "../src/assets/generator";
 import { competitorCsvCandidates, csvCandidates, expansionCandidates, inferType, searchQueryTemplates } from "../src/discovery/discovery";
-import { linkMatchesTarget, diagnose } from "../src/verification/verify";
+import { linkMatchesTarget, diagnose, scriptsMentionSite } from "../src/verification/verify";
 import { listingCandidates, nameSlugs } from "../src/verification/discover";
 import { autopilotDecision } from "../src/pipeline/common";
 import { ADAPTERS, isAutomationSupported } from "../src/adapters/registry";
@@ -348,6 +348,16 @@ describe("Verification matching", () => {
     expect(linkMatchesTarget("https://dir.example/out?url=https%3A%2F%2Fbrightlane.example%2F", "https://brightlane.example/")).toBe("redirect");
     expect(linkMatchesTarget("https://brightlane.example/pricing", "https://brightlane.example/analytics")).toBeNull();
     expect(diagnose({ result: "page_unavailable" } as any)).toBe("page_gone");
+  });
+
+  test("a site mentioned in the page's scripts (JSON page data, escaped or not)", () => {
+    const html = (script: string) => `<html><body><p>Visit brightlane.example</p><a href="/x">x</a>${script}</body></html>`;
+    expect(scriptsMentionSite(html(`<script type="application/json">{"url":"https:\\/\\/www.brightlane.example\\/"}</script>`), "brightlane.example")).toBe(true);
+    expect(scriptsMentionSite(html(`<script>window.__DATA__={"site":"https:\\u002F\\u002Fshop.brightlane.example"}</script>`), "brightlane.example")).toBe(true);
+    expect(scriptsMentionSite(html(`<script>fetch("https://brightlane.example.evil.test/")</script>`), "brightlane.example")).toBe(false);
+    expect(scriptsMentionSite(html(`<script>var x = "https://notbrightlane.example/"</script>`), "brightlane.example")).toBe(false);
+    // Text outside scripts is not page data.
+    expect(scriptsMentionSite(html(""), "brightlane.example")).toBe(false);
   });
 });
 
