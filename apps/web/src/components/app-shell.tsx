@@ -70,6 +70,8 @@ export interface ShellProps {
   settings: ShellNavItem[];
   /** Websites this member can see, for the website menu and switcher. */
   websites: ShellWebsite[];
+  /** The website opened last (cookie), so workspace pages show its menu. */
+  lastSiteId: string | null;
   canManageWebsites: boolean;
   /** Unread AI visibility alerts per website id. */
   unread: Record<string, number>;
@@ -198,6 +200,7 @@ const WEBSITE_GROUPS: Group[] = [
 
 const WORKSPACE_GROUP = "workspace";
 const COOKIE = "sge_nav";
+const SITE_COOKIE = "sge_site";
 
 const matches = (path: string, href: string, exact?: boolean) => (exact ? path === href : path === href || path.startsWith(`${href}/`));
 const leafActive = (path: string, base: string, leaf: Leaf) => matches(path, base + leaf.path, leaf.exact) || !!leaf.also?.some((a) => matches(path, base + a));
@@ -356,7 +359,10 @@ export function AppShell(p: ShellProps) {
 
   const wsBase = `/w/${p.workspace.slug}`;
   const siteId = path.match(/^\/w\/[^/]+\/websites\/([^/]+)/)?.[1];
-  const site = p.websites.find((w) => w.id === siteId) ?? null;
+  /** The website whose page is open, if any. */
+  const inSite = p.websites.find((w) => w.id === siteId) ?? null;
+  // The full menu shows on every page: the open website, else the one opened last, else the first.
+  const site = inSite ?? p.websites.find((w) => w.id === p.lastSiteId) ?? p.websites[0] ?? null;
   const siteBase = site ? `${wsBase}/websites/${site.id}` : "";
 
   const groups = WEBSITE_GROUPS.map((g) => ({
@@ -366,11 +372,11 @@ export function AppShell(p: ShellProps) {
   const resolve = (leaf: Leaf): ResolvedLeaf => ({
     href: siteBase + leaf.path,
     label: leaf.label,
-    active: !!site && leafActive(path, siteBase, leaf),
+    active: !!inSite && leafActive(path, siteBase, leaf),
     badge: leaf.badge === "alerts" && site ? (p.unread[site.id] ?? 0) : 0
   });
-  const homeActive = !!site && leafActive(path, siteBase, WEBSITE_HOME);
-  const activeGroup = site ? groups.find((g) => g.items.some((i) => leafActive(path, siteBase, i))) : undefined;
+  const homeActive = !!inSite && leafActive(path, siteBase, WEBSITE_HOME);
+  const activeGroup = inSite ? groups.find((g) => g.items.some((i) => leafActive(path, siteBase, i))) : undefined;
   const activeLeaf = activeGroup?.items.find((i) => leafActive(path, siteBase, i));
   const settingsActive = p.settings.find((i) => matches(path, i.href, i.exact));
   const activeKey = activeGroup?.key ?? (settingsActive ? WORKSPACE_GROUP : null);
@@ -424,10 +430,16 @@ export function AppShell(p: ShellProps) {
     if (drawer) revealCurrent(drawerRef.current);
   }, [drawer]);
 
+  // Remember the website opened last, so the Dashboard and other workspace pages show its menu.
+  const inSiteId = inSite?.id;
+  useEffect(() => {
+    if (inSiteId) document.cookie = `${SITE_COOKIE}=${inSiteId}; path=/; max-age=31536000; samesite=lax`;
+  }, [inSiteId]);
+
   // Switching website keeps the section you are in (detail pages fall back to their list).
   const switchHref = (id: string) => `${wsBase}/websites/${id}${homeActive ? "" : (activeLeaf?.path ?? "")}`;
 
-  const crumbs: { label: string; href?: string }[] = site
+  const crumbs: { label: string; href?: string }[] = inSite
     ? [
         { label: site.name, href: siteBase },
         ...(homeActive ? [{ label: "Overview" }] : []),

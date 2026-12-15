@@ -30,6 +30,7 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps<
   ]);
   const ws = access.workspace;
   const r = access.role;
+  const lastSite = jar.get("sge_site")?.value;
   const base = `/w/${slug}`;
   const theme = { "--brand": ws.branding.primary ?? product.primary, "--accent": ws.branding.accent ?? product.accent } as CSSProperties;
 
@@ -61,6 +62,7 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps<
       canManageWebsites={can(r, "websites.manage")}
       unread={unread}
       nav={readNavCookie(jar.get("sge_nav")?.value)}
+      lastSiteId={lastSite && /^[0-9a-f-]{36}$/i.test(lastSite) ? lastSite : null}
       user={{ name: user.name, email: user.email }}
       signOut={
         <SignOutButton className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-foreground">
