@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AppError, can, getAudit, isUuidLike } from "@sge/core";
-import { CATEGORY_LABEL, RULES, type Category } from "@sge/seo-rules";
+import { CATEGORY_LABEL, RULES, type AiReadiness, type Category } from "@sge/seo-rules";
 import { ACTIVE_AUDIT, AuditStatus, Delta, ScoreRing, SeverityBadge, Stat } from "@/components/audit-ui";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { LiveCrawl } from "@/components/live-crawl";
@@ -40,6 +40,7 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/w/
   const categories = [...new Set(rules.map((r) => RULES[r.rule]?.category).filter(Boolean))] as Category[];
   const fixed = (diff ?? []).filter((x) => x.before > 0 && x.after === 0);
   const host = new URL(crawl.startUrl).hostname;
+  const ai = (a.summary as { ai?: unknown } | null)?.ai as AiReadiness | undefined;
   const qs = (o: { severity?: string; category?: string | null }) => {
     const p = new URLSearchParams();
     const s = o.severity ?? severity;
@@ -136,6 +137,37 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/w/
                   View crawled pages
                 </LinkButton>
               </div>
+            </Card>
+
+            <Card>
+              {ai ? (
+                <div className="flex flex-wrap items-center gap-6">
+                  <ScoreRing score={ai.score} label="AI readiness" size={88} />
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-semibold">AI readiness</h2>
+                    <p className="mt-1 text-sm text-muted">
+                      Can AI assistants and AI search reach, read and quote this site? {ai.checks.filter((c) => c.status === "pass").length} of{" "}
+                      {ai.checks.filter((c) => c.status !== "skip").length} checks passed
+                      {ai.bots.some((b) => b.allowed === false) && `, and robots.txt blocks ${ai.bots.filter((b) => b.allowed === false).length} AI bots`}.
+                    </p>
+                    {ai.limit && <p className="mt-1 text-sm text-warning">Held at {ai.limit.score} because {ai.limit.reason}.</p>}
+                    {ai.topFixes[0] && (
+                      <p className="mt-1 text-sm">
+                        <span className="font-medium">Fix first: </span>
+                        <span className="text-muted">{ai.checks.find((c) => c.id === ai.topFixes[0])?.label}</span>
+                      </p>
+                    )}
+                  </div>
+                  <LinkButton variant="secondary" href={`/w/${slug}/websites/${websiteId}/ai/readiness?audit=${auditId}`}>
+                    See AI readiness
+                  </LinkButton>
+                </div>
+              ) : (
+                <p className="text-sm text-muted">
+                  <span className="font-medium text-foreground">AI readiness</span> wasn&apos;t checked in this audit. Run a new audit to see whether AI assistants
+                  can reach, read and quote the site.
+                </p>
+              )}
             </Card>
 
             <Card className="p-0 sm:p-0">

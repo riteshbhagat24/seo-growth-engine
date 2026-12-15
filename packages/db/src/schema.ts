@@ -469,6 +469,8 @@ export const crawls = pgTable(
     robotsStatus: integer("robots_status"),
     crawlDelayMs: integer("crawl_delay_ms").notNull().default(1000),
     sitemapUrls: integer("sitemap_urls").notNull().default(0),
+    /** What /llms.txt held when the crawl started (null on crawls before it was checked). */
+    llmsTxt: jsonb("llms_txt").$type<{ status: number; found: boolean; bytes: number; title: string | null; links: number; note: string | null }>(),
     error: text("error"),
     jobId: uuid("job_id"),
     createdByUserId: uuid("created_by_user_id"),
@@ -552,7 +554,7 @@ export const audits = pgTable(
     warning: integer("warning").notNull().default(0),
     notice: integer("notice").notNull().default(0),
     /** Issue counts per rule code, plus stats. */
-    summary: jsonb("summary").$type<{ rules: Record<string, number>; stats: Record<string, number> }>(),
+    summary: jsonb("summary").$type<{ rules: Record<string, number>; stats: Record<string, number>; ai?: Record<string, unknown> }>(),
     externalLinksChecked: integer("external_links_checked").notNull().default(0),
     error: text("error"),
     createdByUserId: uuid("created_by_user_id"),
@@ -1942,4 +1944,30 @@ export const geoContentChecks = pgTable(
     index("geo_content_checks_website_idx").on(t.websiteId, t.createdAt),
     check("geo_content_checks_score_ck", sql`score between 0 and 100`)
   ]
+);
+
+/**
+ * AI crawler log uploads. The browser reads the access log and sends only totals
+ * (per bot, day, status and top paths); raw lines, IPs and user agents are never stored.
+ */
+export const geoCrawlerUploads = pgTable(
+  "geo_crawler_uploads",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    name: text("name").notNull(),
+    simulated: boolean("simulated").notNull().default(false),
+    format: text("format").notNull().default(""),
+    lines: integer("lines").notNull().default(0),
+    requests: integer("requests").notNull().default(0),
+    aiRequests: integer("ai_requests").notNull().default(0),
+    searchRequests: integer("search_requests").notNull().default(0),
+    firstDay: date("first_day"),
+    lastDay: date("last_day"),
+    summary: json<Record<string, unknown>>("summary", {}),
+    createdByUserId: uuid("created_by_user_id"),
+    createdAt: created()
+  },
+  (t) => [websiteFk("geo_crawler_uploads_website_fk", t), index("geo_crawler_uploads_website_idx").on(t.websiteId, t.createdAt)]
 );

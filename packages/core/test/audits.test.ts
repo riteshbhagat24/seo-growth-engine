@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb, getPool } from "@sge/db";
 import { SafeFetchError, type SafeFetchResult } from "@sge/crawler";
+import type { AiReadiness } from "@sge/seo-rules";
 import { processSchedules, runTick } from "@sge/jobs";
 import {
   addWebsite,
@@ -88,6 +89,7 @@ function auditSite(fixed = false) {
     [S("/no-title")]: { body: page("/no-title", { title: fixed ? undefined : null }) },
     [S("/orphan")]: { body: page("/orphan") },
     [S("/broken")]: { status: 404, body: "gone" },
+    ...(fixed ? { [S("/llms.txt")]: { type: "text/plain", body: `# Audit Fixture\n\n> Test site.\n\n- [About](${S("/about")})\n` } } : {}),
     [S("/old")]: { redirect: "/about" },
     "https://ext-ok.com/": { body: "ok" },
     "https://ext-dead.com/x": { status: 404 },
@@ -147,6 +149,16 @@ describe("site audits", () => {
     // Only sites with real failures count as broken: 403 is "unverifiable".
     expect(web.fetched).toContain("https://ext-blocked.com/");
 
+    // AI readiness is scored from the same crawl, with llms.txt checked once.
+    expect(web.fetched.filter((u) => u === S("/llms.txt"))).toHaveLength(1);
+    expect(d.crawl.llmsTxt).toMatchObject({ status: 404, found: false });
+    const ai = (d.audit.summary as { ai?: AiReadiness }).ai!;
+    expect(ai).toMatchObject({ version: 1, pagesChecked: 4, homepage: { url: S("/") } }); // /old redirects to /about
+    expect(ai.score).toBeGreaterThan(50);
+    expect(ai.checks.find((c) => c.id === "llms_txt")).toMatchObject({ status: "fail" });
+    expect(ai.checks.find((c) => c.id === "sitemap")).toMatchObject({ status: "pass" });
+    expect(ai.bots.every((b) => b.allowed === true && b.group === "*")).toBe(true);
+
     const broken = await getAuditIssues(db, a.owner, a.ownerAccess, started.id, "broken_internal_link");
     expect(broken).toHaveLength(1);
     expect(broken[0]).toMatchObject({ url: S("/"), details: { targets: [S("/broken")] } });
@@ -166,6 +178,8 @@ describe("site audits", () => {
     expect(diff.missing_title).toMatchObject({ before: 1, after: 0, fixed: 1, added: 0 });
     expect(diff.http_4xx).toMatchObject({ before: 1, after: 0, fixed: 1 });
     expect(d.audit.healthScore!).toBeGreaterThan((await getAudit(db, a.owner, a.ownerAccess, firstAuditId)).audit.healthScore!);
+    expect(d.crawl.llmsTxt).toMatchObject({ found: true, title: "Audit Fixture", links: 1 });
+    expect((d.audit.summary as { ai?: AiReadiness }).ai?.checks.find((c) => c.id === "llms_txt")?.status).toBe("pass");
   });
 
   it("exports issues as CSV with formula injection neutralised", async () => {

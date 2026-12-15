@@ -5,7 +5,8 @@
   "type": "module",
   "main": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./ai-bots": "./src/ai-bots.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
