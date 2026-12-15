@@ -113,6 +113,13 @@
       "when": 1797312264075,
       "tag": "0015_geo_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797313668947,
+      "tag": "0016_geo_alerts",
+      "breakpoints": true
     }
   ]
 }

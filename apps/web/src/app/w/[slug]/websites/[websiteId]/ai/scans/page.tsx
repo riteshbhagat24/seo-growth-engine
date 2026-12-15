@@ -156,6 +156,9 @@ export default async function ScansPage({ params }: PageProps<"/w/[slug]/website
                           <a className="text-brand hover:underline" href={`${base}?scan=${s.id}`}>
                             View
                           </a>
+                          <a className="text-brand hover:underline" href={`${base}/reports?scan=${s.id}`}>
+                            Report
+                          </a>
                           <a className="text-brand hover:underline" href={`/api/w/${slug}/websites/${websiteId}/geo/scans/${s.id}/csv`}>
                             CSV
                           </a>

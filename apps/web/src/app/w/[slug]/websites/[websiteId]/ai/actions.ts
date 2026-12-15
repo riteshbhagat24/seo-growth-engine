@@ -2,7 +2,22 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { CLAUDE_MODELS, ENGINE_IDS, addCompetitor, addPrompts, cancelScan, saveGeoSettings, setCompetitorActive, setPromptActive, startScan } from "@sge/geo";
+import {
+  ALERT_RULES,
+  ALERT_TYPES,
+  CLAUDE_MODELS,
+  ENGINE_IDS,
+  addCompetitor,
+  addPrompts,
+  cancelScan,
+  markAlertsRead,
+  recheckAlerts,
+  saveAlertRules,
+  saveGeoSettings,
+  setCompetitorActive,
+  setPromptActive,
+  startScan
+} from "@sge/geo";
 import type { ActionResult } from "@/components/form";
 import { field, runAction } from "@/lib/actions";
 import { db } from "@/lib/db";
@@ -92,3 +107,53 @@ export async function cancelScanAction(slug: string, websiteId: string, scanId: 
     return { ok: "Scan stopped" };
   });
 }
+
+export async function markAlertReadAction(slug: string, websiteId: string, alertId: string, read: boolean): Promise<ActionResult> {
+  return runAction(async () => {
+    const { actor, access } = await ctx(slug);
+    await markAlertsRead(db(), actor, access, websiteId, [alertId], read);
+    revalidatePath(base(slug, websiteId), "layout");
+    return { ok: read ? "Marked read" : "Marked unread" };
+  });
+}
+
+export async function markAllAlertsReadAction(slug: string, websiteId: string): Promise<ActionResult> {
+  return runAction(async () => {
+    const { actor, access } = await ctx(slug);
+    const n = await markAlertsRead(db(), actor, access, websiteId, null, true);
+    revalidatePath(base(slug, websiteId), "layout");
+    return { ok: n ? `Marked ${n} alert${n === 1 ? "" : "s"} read` : "Nothing unread" };
+  });
+}
+
+export async function saveAlertRulesAction(slug: string, websiteId: string, _: ActionResult, data: FormData): Promise<ActionResult> {
+  return runAction(async () => {
+    const { actor, access } = await ctx(slug);
+    await saveAlertRules(
+      db(),
+      actor,
+      access,
+      websiteId,
+      ALERT_TYPES.map((type) => {
+        const raw = field(data, `threshold_${type}`).trim();
+        return {
+          type,
+          enabled: data.get(`enabled_${type}`) === "on",
+          threshold: ALERT_RULES[type].threshold === null ? null : raw === "" ? null : Number(raw)
+        };
+      })
+    );
+    revalidatePath(base(slug, websiteId), "layout");
+    return { ok: "Alert rules saved. They apply from the next scan; use Check latest scan to apply them now." };
+  });
+}
+
+export async function recheckAlertsAction(slug: string, websiteId: string): Promise<ActionResult> {
+  return runAction(async () => {
+    const { actor, access } = await ctx(slug);
+    const n = await recheckAlerts(db(), actor, access, websiteId);
+    revalidatePath(base(slug, websiteId), "layout");
+    return { ok: n ? `${n} new alert${n === 1 ? "" : "s"}` : "Checked: nothing new" };
+  });
+}
+

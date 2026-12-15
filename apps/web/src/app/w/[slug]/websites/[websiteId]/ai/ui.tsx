@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Bot } from "lucide-react";
-import { ENGINE_COLORS, ENGINES, type EngineId, type ScanRow } from "@sge/geo";
+import { ENGINE_COLORS, ENGINES, roundAway, type EngineId, type ScanRow } from "@sge/geo";
 import { Badge, cx, EmptyState, LinkButton } from "@/components/ui";
 
 export const pct = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${Math.round(v * 100)}%`);
@@ -17,7 +17,7 @@ export const isoDay = (d: Date | string) => new Date(d).toISOString().slice(0, 1
 /** Change in percentage points, with an arrow (never colour alone). */
 export function PointsChange({ current, previous, invert = false }: { current: number | null; previous: number | null | undefined; invert?: boolean }) {
   if (current === null || previous === null || previous === undefined) return null;
-  const pts = Math.round((current - previous) * 100);
+  const pts = roundAway((current - previous) * 100);
   if (pts === 0) return <span className="text-xs text-subtle">no change</span>;
   const good = invert ? pts < 0 : pts > 0;
   return (
@@ -32,7 +32,7 @@ export function PointsChange({ current, previous, invert = false }: { current: n
 /** Change in average rank (lower is better). */
 export function RankChange({ current, previous }: { current: number | null; previous: number | null | undefined }) {
   if (current === null || previous === null || previous === undefined) return null;
-  const d = Math.round((current - previous) * 10) / 10;
+  const d = roundAway((current - previous) * 10) / 10;
   if (d === 0) return <span className="text-xs text-subtle">no change</span>;
   const better = d < 0;
   return (

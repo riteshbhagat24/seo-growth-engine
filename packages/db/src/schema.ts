@@ -1662,7 +1662,9 @@ export const geoScans = pgTable(
     error: text("error"),
     createdByUserId: uuid("created_by_user_id"),
     createdAt: created(),
-    finishedAt: tsz("finished_at")
+    finishedAt: tsz("finished_at"),
+    /** When this scan was checked against the alert rules (null: not yet). */
+    alertsCheckedAt: tsz("alerts_checked_at")
   },
   (t) => [
     websiteFk("geo_scans_website_fk", t),
@@ -1759,3 +1761,56 @@ export const geoCitations = pgTable(
 );
 
 export type GeoSettingsRow = typeof geoSettings.$inferSelect;
+
+export const GEO_ALERT_TYPES = ["visibility_drop", "engine_drop", "competitor_overtakes", "position_slip", "prompt_lost", "failed_requests"] as const;
+
+/** A website's changes to an alert rule's defaults (rules without a row use the defaults). */
+export const geoAlertRules = pgTable(
+  "geo_alert_rules",
+  {
+    websiteId: uuid("website_id").notNull(),
+    type: text("type").notNull(),
+    organizationId: uuid("organization_id").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    threshold: numeric("threshold", { precision: 8, scale: 2 }),
+    updatedAt: tsz("updated_at").notNull().defaultNow()
+  },
+  (t) => [
+    primaryKey({ name: "geo_alert_rules_pk", columns: [t.websiteId, t.type] }),
+    websiteFk("geo_alert_rules_website_fk", t),
+    check("geo_alert_rules_type_ck", inList("type", GEO_ALERT_TYPES)),
+    check("geo_alert_rules_threshold_ck", sql`threshold is null or threshold >= 0`)
+  ]
+);
+
+/** What a scan's alert check found. dedupe_key (scan + rule + subject) makes re-checks add nothing. */
+export const geoAlerts = pgTable(
+  "geo_alerts",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    scanId: uuid("scan_id")
+      .notNull()
+      .references(() => geoScans.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    severity: text("severity").notNull(),
+    title: text("title").notNull(),
+    detail: text("detail").notNull(),
+    /** Page inside the website's AI visibility section, e.g. "prompts?scan=…". */
+    link: text("link"),
+    dedupeKey: text("dedupe_key").notNull(),
+    simulated: boolean("simulated").notNull().default(false),
+    scanDate: tsz("scan_date").notNull(),
+    readAt: tsz("read_at"),
+    createdAt: created()
+  },
+  (t) => [
+    websiteFk("geo_alerts_website_fk", t),
+    uniqueIndex("geo_alerts_dedupe_uq").on(t.websiteId, t.dedupeKey),
+    index("geo_alerts_website_idx").on(t.websiteId, t.scanDate),
+    index("geo_alerts_unread_idx").on(t.websiteId).where(sql`read_at is null`),
+    check("geo_alerts_type_ck", inList("type", GEO_ALERT_TYPES)),
+    check("geo_alerts_severity_ck", inList("severity", ["critical", "warning", "info"]))
+  ]
+);

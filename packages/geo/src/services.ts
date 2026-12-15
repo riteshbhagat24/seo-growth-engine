@@ -7,7 +7,8 @@ import { ZodError, z } from "zod";
 import { AppError, assertId, inWorkspace, isUniqueViolation, requireAction, type Action, type Actor, type Member, type WorkspaceAccess } from "@sge/core";
 import type { Db } from "@sge/db";
 import { CLAUDE_MODELS, ENGINE_IDS, ENGINES, isEngineId, type EngineId } from "./engines";
-import type { CitationRow, MentionRow, ResponseRow, ScanData } from "./metrics";
+import { ALERT_RULES, ALERT_TYPES, checkWithHistory, isAlertType, loadAlertRules, type AlertRule, type AlertSeverity, type AlertType } from "./alerts";
+import type { ScanData } from "./metrics";
 import {
   budgetState,
   connectedProviders,
@@ -15,6 +16,7 @@ import {
   estimateScan,
   GEO_SCHEDULE_JOB,
   loadEntities,
+  loadScanData,
   loadSettings,
   ScanRefused,
   scanEngines,
@@ -164,24 +166,6 @@ export interface ScanReport {
   prompts: Map<string, PromptInfo>;
 }
 
-async function scanData(tx: SqlTx, scanId: string): Promise<ScanData> {
-  const responses = await tx.q<ResponseRow>(
-    `select id, engine, prompt_id, search_queries, other_brands from geo_responses where scan_id = $1 and status = 'ok'`,
-    [scanId]
-  );
-  const mentions = await tx.q<MentionRow>(
-    `select m.response_id, m.entity_key, m.mentioned, m.rank, m.sentiment
-     from geo_mentions m join geo_responses r on r.id = m.response_id where r.scan_id = $1 and r.status = 'ok'`,
-    [scanId]
-  );
-  const citations = await tx.q<CitationRow>(
-    `select c.response_id, c.url, c.domain, c.title, c.kind, c.owner_key
-     from geo_citations c join geo_responses r on r.id = c.response_id where r.scan_id = $1 and r.status = 'ok'`,
-    [scanId]
-  );
-  return { responses, mentions, citations };
-}
-
 /** The chosen scan (latest with answers when not given) and the one before it; null when there is none yet. */
 export async function geoScanReport(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, scanId?: string | null): Promise<ScanReport | null> {
   return run(db, actor, access, "workspace.view", async (tx) => {
@@ -197,8 +181,8 @@ export async function geoScanReport(db: Db, actor: Actor, access: WorkspaceAcces
     if (index < 0) index = 0;
     const current = scans[index]!;
     const previous = scans[index + 1] ?? null;
-    const data = await scanData(tx, current.id);
-    const previousData = previous ? await scanData(tx, previous.id) : null;
+    const data = await loadScanData(tx, current.id);
+    const previousData = previous ? await loadScanData(tx, previous.id) : null;
     const promptRows = await tx.q<PromptInfo>(
       `select id, text, stage, active from geo_prompts where website_id = $1 order by created_at, id`,
       [websiteId]
@@ -618,3 +602,121 @@ export async function cancelScan(db: Db, actor: Actor, access: WorkspaceAccess, 
     await audit(tx, tx.orgId, "user", actor.userId, "geo.scan_cancelled", "geo_scan", scanId, {});
   });
 }
+
+/* ─────────────────────────────── Alerts ─────────────────────────────── */
+
+export interface AlertRow {
+  id: string;
+  scan_id: string;
+  type: AlertType;
+  severity: AlertSeverity;
+  title: string;
+  detail: string;
+  link: string | null;
+  simulated: boolean;
+  scan_date: Date;
+  read_at: Date | null;
+  created_at: Date;
+}
+
+export const ALERTS_PAGE_SIZE = 30;
+
+export interface AlertFilters {
+  type?: string | null;
+  unread?: boolean;
+  page?: number;
+}
+
+export async function listAlerts(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, f: AlertFilters = {}) {
+  return run(db, actor, access, "workspace.view", async (tx) => {
+    await visibleWebsite(tx, websiteId);
+    const type = isAlertType(f.type) ? f.type : null;
+    const where = `website_id = $1 and ($2::text is null or type = $2) and (not $3::boolean or read_at is null)`;
+    const params = [websiteId, type, !!f.unread];
+    const counts = await tx.one<{ total: number; unread: number }>(
+      `select (select count(*) from geo_alerts where ${where}) as total,
+              (select count(*) from geo_alerts where website_id = $1 and read_at is null) as unread`,
+      params
+    );
+    const pages = Math.max(1, Math.ceil(counts.total / ALERTS_PAGE_SIZE));
+    const page = Math.min(Math.max(1, Math.floor(f.page ?? 1)), pages);
+    const rows = await tx.q<AlertRow>(
+      `select id, scan_id, type, severity, title, detail, link, simulated, scan_date, read_at, created_at from geo_alerts
+       where ${where}
+       order by scan_date desc, case severity when 'critical' then 0 when 'warning' then 1 else 2 end, created_at, id
+       limit ${ALERTS_PAGE_SIZE} offset ${(page - 1) * ALERTS_PAGE_SIZE}`,
+      params
+    );
+    const lastCheck = await tx.maybe<{ id: string; created_at: Date; alerts_checked_at: Date | null }>(
+      `select id, created_at, alerts_checked_at from geo_scans where website_id = $1 and status in ('done', 'failed') order by created_at desc limit 1`,
+      [websiteId]
+    );
+    return { rows, total: counts.total, unread: counts.unread, page, pages, rules: await loadAlertRules(tx, websiteId), latestScan: lastCheck };
+  });
+}
+
+export async function unreadAlertCount(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string): Promise<number> {
+  return run(db, actor, access, "workspace.view", async (tx) => {
+    const r = await tx.one<{ n: number }>(`select count(*) as n from geo_alerts where website_id = $1 and read_at is null`, [websiteId]);
+    return r.n;
+  });
+}
+
+/** Marks the given alerts (or every alert, when ids is null) read or unread. */
+export async function markAlertsRead(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, ids: string[] | null, read: boolean): Promise<number> {
+  return run(db, actor, access, "work.run", async (tx) => {
+    await visibleWebsite(tx, websiteId);
+    for (const id of ids ?? []) assertId(id, "Alert");
+    const r = await tx.q(
+      `update geo_alerts set read_at = case when $3::boolean then coalesce(read_at, now()) end
+       where website_id = $1 and ($2::uuid[] is null or id = any($2::uuid[])) and (read_at is null) = $3::boolean
+       returning id`,
+      [websiteId, ids, read]
+    );
+    return r.length;
+  });
+}
+
+const RuleInput = z.object({
+  type: z.enum(ALERT_TYPES),
+  enabled: z.boolean(),
+  threshold: z.number().finite().nullable()
+});
+
+/** Saves every rule's on/off state and threshold (thresholds outside each rule's range are refused). */
+export async function saveAlertRules(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, rules: AlertRule[]): Promise<void> {
+  const list = parse(z.array(RuleInput).max(ALERT_TYPES.length), rules);
+  for (const r of list) {
+    const info = ALERT_RULES[r.type];
+    if (info.threshold === null) r.threshold = null;
+    else if (r.threshold === null || r.threshold < info.min || r.threshold > info.max)
+      throw new AppError("invalid_input", `${info.label}: enter ${info.min} to ${info.max} ${info.unit}`);
+  }
+  await run(db, actor, access, "websites.manage", async (tx) => {
+    await visibleWebsite(tx, websiteId);
+    for (const r of list) {
+      await tx.exec(
+        `insert into geo_alert_rules (website_id, organization_id, type, enabled, threshold) values ($1, $2, $3, $4, $5)
+         on conflict (website_id, type) do update set enabled = excluded.enabled, threshold = excluded.threshold, updated_at = now()`,
+        [websiteId, tx.orgId, r.type, r.enabled, r.threshold]
+      );
+    }
+    await audit(tx, tx.orgId, "user", actor.userId, "geo.alert_rules_saved", "website", websiteId, {
+      rules: list.map((r) => `${r.type}:${r.enabled ? (r.threshold ?? "on") : "off"}`)
+    });
+  });
+}
+
+/** Checks the latest finished scan again (after changing rules, say). Returns the number of new alerts. */
+export async function recheckAlerts(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string): Promise<number> {
+  return run(db, actor, access, "work.run", async (tx) => {
+    await visibleWebsite(tx, websiteId);
+    const latest = await tx.maybe<{ id: string }>(
+      `select id from geo_scans where website_id = $1 and status in ('done', 'failed') order by created_at desc limit 1`,
+      [websiteId]
+    );
+    if (!latest) throw new AppError("conflict", "There's no finished scan to check yet.");
+    return checkWithHistory(tx, latest.id);
+  });
+}
+
