@@ -31,6 +31,7 @@ import {
   X,
   type LucideIcon
 } from "lucide-react";
+import { BrandLogo, BrandMark } from "@/components/brand";
 
 const WS_ICONS = {
   overview: House,
@@ -459,12 +460,16 @@ export function AppShell(p: ShellProps) {
       <div className={`flex shrink-0 items-center gap-2 pt-4 pb-4 ${c ? "flex-col px-2" : "justify-between px-3"} ${inDrawer ? "pr-11" : ""}`}>
         <Link href={wsBase} className="flex min-w-0 items-center gap-2.5 px-1.5 font-semibold" onClick={closeDrawer} aria-label={c ? p.product : undefined}>
           {p.logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element -- arbitrary https logo URLs
-            <img src={p.logoUrl} alt="" className={c ? "size-8 object-contain" : "h-7 w-auto max-w-[120px] object-contain"} />
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element -- arbitrary https logo URLs */}
+              <img src={p.logoUrl} alt="" className={c ? "size-8 object-contain" : "h-7 w-auto max-w-[120px] object-contain"} />
+              {!c && <span className="truncate text-[15px] tracking-tight">{p.product}</span>}
+            </>
+          ) : c ? (
+            <BrandMark className="size-8 shrink-0" />
           ) : (
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand text-sm font-bold text-brand-contrast">{p.product.slice(0, 1)}</span>
+            <BrandLogo alt={p.product} className="h-6 w-auto shrink-0" />
           )}
-          {!c && <span className="truncate text-[15px] tracking-tight">{p.product}</span>}
         </Link>
         {!inDrawer && (
           <button
