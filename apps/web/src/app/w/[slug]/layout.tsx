@@ -1,24 +1,41 @@
+import { cookies } from "next/headers";
 import { LogOut } from "lucide-react";
 import type { CSSProperties } from "react";
-import { can, getProductSettings, listMyWorkspaces, ROLE_LABEL } from "@sge/core";
+import { can, getProductSettings, listMyWorkspaces, listWebsites, ROLE_LABEL } from "@sge/core";
+import { unreadAlertCounts } from "@sge/geo";
 import { AppShell, type ShellNavItem } from "@/components/app-shell";
 import { SignOutButton } from "@/components/sign-out-button";
 import { db } from "@/lib/db";
-import { requireUser, requireWorkspace } from "@/lib/session";
+import { currentActor, requireUser, requireWorkspace } from "@/lib/session";
+
+/** Saved menu state: "1|seo|ai" = icon-only sidebar with the SEO and AI groups closed. */
+function readNavCookie(raw: string | undefined) {
+  if (!raw) return { collapsed: false, closed: null };
+  const [c, ...keys] = raw.split("|");
+  return { collapsed: c === "1", closed: keys.filter((k) => /^[a-z-]{1,24}$/.test(k)).slice(0, 20) };
+}
 
 export default async function WorkspaceLayout({ children, params }: LayoutProps<"/w/[slug]">) {
   const { slug } = await params;
   const user = await requireUser(`/w/${slug}`);
   const access = await requireWorkspace(slug);
-  const [workspaces, product] = await Promise.all([listMyWorkspaces(db(), user.id), getProductSettings(db())]);
+  const actor = await currentActor();
+  const [workspaces, product, sites, unread, jar] = await Promise.all([
+    listMyWorkspaces(db(), user.id),
+    getProductSettings(db()),
+    listWebsites(db(), actor, access),
+    // The alert badge is a nicety: never let it break the page.
+    unreadAlertCounts(db(), actor, access).catch(() => ({})),
+    cookies()
+  ]);
   const ws = access.workspace;
   const r = access.role;
   const base = `/w/${slug}`;
   const theme = { "--brand": ws.branding.primary ?? product.primary, "--accent": ws.branding.accent ?? product.accent } as CSSProperties;
 
   const main: (ShellNavItem & { show: boolean })[] = [
-    { href: base, label: "Overview", icon: "overview", exact: true, show: true },
-    { href: `${base}/websites`, label: "Websites", icon: "websites", show: true },
+    { href: base, label: "Dashboard", icon: "overview", exact: true, show: true },
+    { href: `${base}/websites`, label: "Websites", icon: "websites", exact: true, show: true },
     { href: `${base}/clients`, label: "Clients", icon: "clients", show: ws.type === "agency" }
   ];
   const settings: (ShellNavItem & { show: boolean })[] = [
@@ -40,6 +57,10 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps<
       workspaces={workspaces.map((w) => ({ slug: w.slug, name: w.name, role: ROLE_LABEL[w.role], current: w.id === ws.id }))}
       main={visible(main)}
       settings={visible(settings)}
+      websites={sites.map(({ website: w, clientName }) => ({ id: w.id, name: w.displayName ?? w.domain, domain: w.domain, client: clientName }))}
+      canManageWebsites={can(r, "websites.manage")}
+      unread={unread}
+      nav={readNavCookie(jar.get("sge_nav")?.value)}
       user={{ name: user.name, email: user.email }}
       signOut={
         <SignOutButton className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-foreground">

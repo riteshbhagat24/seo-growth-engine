@@ -632,6 +632,16 @@ export async function unreadAlertCount(db: Db, actor: Actor, access: WorkspaceAc
   });
 }
 
+/** Unread alerts per website, for every website this member can see (RLS hides the rest). */
+export async function unreadAlertCounts(db: Db, actor: Actor, access: WorkspaceAccess): Promise<Record<string, number>> {
+  return run(db, actor, access, "workspace.view", async (tx) => {
+    const rows = await tx.q<{ website_id: string; n: number }>(
+      `select website_id, count(*)::int as n from geo_alerts where read_at is null group by website_id`
+    );
+    return Object.fromEntries(rows.map((r) => [r.website_id, Number(r.n)]));
+  });
+}
+
 /** Marks the given alerts (or every alert, when ids is null) read or unread. */
 export async function markAlertsRead(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, ids: string[] | null, read: boolean): Promise<number> {
   return run(db, actor, access, "work.run", async (tx) => {
