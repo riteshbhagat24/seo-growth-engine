@@ -89,9 +89,25 @@ test("search performance and traffic dashboards render seeded data", async () =>
   await expect(page.getByRole("img", { name: /^Average position: 28 points/ })).toBeVisible();
   await expect(page.getByRole("cell", { name: "seed keyword" })).toBeVisible();
 
+  // Top queries: sort from a column header, change the page size, and keep both across a range switch
+  const queries = page.locator("#queries");
+  await expect(queries.getByText("Showing 1–2 of 2 queries")).toBeVisible();
+  await expect(queries.getByRole("columnheader", { name: "Clicks" })).toHaveAttribute("aria-sort", "descending");
+  await queries.getByRole("link", { name: "Query", exact: true }).click();
+  await expect(page).toHaveURL(/qsort=query/);
+  await expect(queries.getByRole("columnheader", { name: "Query" })).toHaveAttribute("aria-sort", "ascending");
+  await expect(queries.locator("tbody tr").first()).toContainText("other query");
+  await queries.getByLabel("Sort by", { exact: true }).selectOption({ label: "Query: Z to A" });
+  await expect(page).toHaveURL(/qdir=desc/);
+  await expect(queries.locator("tbody tr").first()).toContainText("seed keyword");
+  await queries.getByLabel("Show", { exact: true }).selectOption({ label: "20 rows" });
+  await expect(page).toHaveURL(/qsize=20/);
+  await expect(queries.getByRole("cell", { name: "other query" })).toBeVisible();
+
   // Range switch
   await page.getByRole("link", { name: "7 days" }).click();
   await expect(page.getByRole("img", { name: /^Clicks: 7 points/ })).toBeVisible();
+  await expect(page).toHaveURL(/range=7d&qsort=query&qdir=desc&qsize=20/);
 
   // Keyboard access to chart values
   const chart = page.getByRole("img", { name: /^Clicks: 7 points/ });

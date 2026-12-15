@@ -418,7 +418,12 @@ export interface SearchPerformance {
   totals: Totals;
   previous: Totals | null;
   series: ({ date: string } & Totals)[];
+  /** One page of the query table, in the order asked for. */
   queries: ({ key: string } & Totals)[];
+  /** Distinct queries in the period, across every page. */
+  queryTotal: number;
+  /** The page returned: the one asked for, or the last page when that is past the end. */
+  queryPage: number;
   pages: ({ key: string } & Totals)[];
   devices: ({ key: string } & Totals)[];
   countries: ({ key: string } & Totals)[];
@@ -429,7 +434,48 @@ const totalsSql = sql`coalesce(sum(clicks), 0)::int as clicks, coalesce(sum(impr
 type TotalsRow = { clicks: number; impressions: number; position: number };
 const withCtr = <T extends TotalsRow>(r: T): T & { ctr: number } => ({ ...r, ctr: r.impressions ? r.clicks / r.impressions : 0 });
 
-export async function searchPerformance(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, range: RangeKey = "28d"): Promise<SearchPerformance> {
+/** How the Top queries table is sorted and paged. */
+export const QUERY_SORTS = ["clicks", "impressions", "ctr", "position", "query"] as const;
+export type QuerySort = (typeof QUERY_SORTS)[number];
+export type SortDir = "asc" | "desc";
+export const QUERY_PAGE_SIZES = [10, 20, 50, 100] as const;
+export interface QueryTable {
+  sort: QuerySort;
+  dir: SortDir;
+  /** 1-based. */
+  page: number;
+  pageSize: number;
+}
+/** The useful end first: most clicks, best (lowest) position, A to Z. */
+export const defaultQueryDir = (sort: QuerySort): SortDir => (sort === "position" || sort === "query" ? "asc" : "desc");
+const TOP_QUERIES: QueryTable = { sort: "clicks", dir: "desc", page: 1, pageSize: 100 };
+
+/** Reads the table's settings from URL parameters; anything unknown falls back to the default (10 rows, most clicks first). */
+export function parseQueryTable(v: { sort?: unknown; dir?: unknown; size?: unknown; page?: unknown }): QueryTable {
+  const sort = QUERY_SORTS.find((x) => x === v.sort) ?? "clicks";
+  const dir = v.dir === "asc" || v.dir === "desc" ? v.dir : defaultQueryDir(sort);
+  const pageSize = QUERY_PAGE_SIZES.find((n) => String(n) === v.size) ?? 10;
+  const page = typeof v.page === "string" && /^[1-9]\d{0,5}$/.test(v.page) ? Number(v.page) : 1;
+  return { sort, dir, page, pageSize };
+}
+
+/** Fixed SQL per sort key (never built from input). Position and CTR are undefined without impressions: those rows go last. */
+const QUERY_ORDER: Record<QuerySort, string> = {
+  clicks: "sum(clicks)",
+  impressions: "sum(impressions)",
+  ctr: "sum(clicks)::float8 / nullif(sum(impressions), 0)",
+  position: "sum(position * impressions) / nullif(sum(impressions), 0)",
+  query: "lower(query)"
+};
+
+export async function searchPerformance(
+  db: Db,
+  actor: Actor,
+  access: WorkspaceAccess,
+  websiteId: string,
+  range: RangeKey = "28d",
+  table: QueryTable = TOP_QUERIES
+): Promise<SearchPerformance> {
   assertId(websiteId, "Website");
   return inPaidWorkspace(db, actor, access, async (tx) => {
     const [last] = (await tx.execute<{ d: string | null }>(sql`select max(date)::text as d from gsc_site_daily where website_id = ${websiteId}`)).rows;
@@ -440,7 +486,7 @@ export async function searchPerformance(db: Db, actor: Actor, access: WorkspaceA
     const prevStart = addDays(prevEnd, 1 - days);
     const empty = { clicks: 0, impressions: 0, ctr: 0, position: 0 };
     if (!last?.d)
-      return { hasData: false, range: { start, end, days }, totals: empty, previous: null, series: [], queries: [], pages: [], devices: [], countries: [] };
+      return { hasData: false, range: { start, end, days }, totals: empty, previous: null, series: [], queries: [], queryTotal: 0, queryPage: 1, pages: [], devices: [], countries: [] };
 
     const q = <T>(s: ReturnType<typeof sql>) => tx.execute<T & Record<string, unknown>>(s).then((r) => r.rows as T[]);
     const [cur] = await q<TotalsRow>(sql`select ${totalsSql} from gsc_site_daily where website_id = ${websiteId} and date between ${start} and ${end}`);
@@ -450,15 +496,28 @@ export async function searchPerformance(db: Db, actor: Actor, access: WorkspaceA
     const series = await q<{ date: string } & TotalsRow>(
       sql`select date::text as date, clicks, impressions, position::float8 as position from gsc_site_daily where website_id = ${websiteId} and date between ${start} and ${end} order by date`
     );
-    const top = (col: "query" | "page") =>
-      q<{ key: string } & TotalsRow>(sql`select ${sql.raw(col)} as key, ${totalsSql} from gsc_daily
+    const topPages = () =>
+      q<{ key: string } & TotalsRow>(sql`select page as key, ${totalsSql} from gsc_daily
         where website_id = ${websiteId} and date between ${start} and ${end}
-        group by ${sql.raw(col)} order by sum(clicks) desc, sum(impressions) desc limit 100`);
+        group by page order by sum(clicks) desc, sum(impressions) desc limit 100`);
+    // The query table: sorted and paged in the database, so "lowest first" covers every query, not just the top ones.
+    const [counted] = await q<{ n: number }>(
+      sql`select count(distinct query)::int as n from gsc_daily where website_id = ${websiteId} and date between ${start} and ${end}`
+    );
+    const queryTotal = counted?.n ?? 0;
+    const pageSize = Math.min(Math.max(Math.trunc(table.pageSize) || 10, 1), 100);
+    const queryPage = Math.min(Math.max(Math.trunc(table.page) || 1, 1), Math.max(1, Math.ceil(queryTotal / pageSize)));
+    const order = sql.raw(`${QUERY_ORDER[table.sort] ?? QUERY_ORDER.clicks} ${table.dir === "asc" ? "asc" : "desc"} nulls last`);
+    const queryRows = () =>
+      q<{ key: string } & TotalsRow>(sql`select query as key, ${totalsSql} from gsc_daily
+        where website_id = ${websiteId} and date between ${start} and ${end}
+        group by query order by ${order}, sum(clicks) desc, sum(impressions) desc, query
+        limit ${pageSize}::int offset ${(queryPage - 1) * pageSize}::int`);
     const dims = (d: "device" | "country", limit: number) =>
       q<{ key: string } & TotalsRow>(sql`select value as key, ${totalsSql} from gsc_dim_daily
         where website_id = ${websiteId} and dimension = ${d} and date between ${start} and ${end}
         group by value order by sum(clicks) desc, sum(impressions) desc limit ${limit}::int`);
-    const [queries, pages, devices, countries] = await Promise.all([top("query"), top("page"), dims("device", 5), dims("country", 10)]);
+    const [queries, pages, devices, countries] = await Promise.all([queryRows(), topPages(), dims("device", 5), dims("country", 10)]);
     return {
       hasData: true,
       range: { start, end, days },
@@ -466,6 +525,8 @@ export async function searchPerformance(db: Db, actor: Actor, access: WorkspaceA
       previous: prev && prev.n > 0 ? withCtr(prev) : null,
       series: series.map(withCtr),
       queries: queries.map(withCtr),
+      queryTotal,
+      queryPage,
       pages: pages.map(withCtr),
       devices: devices.map(withCtr),
       countries: countries.map(withCtr)
