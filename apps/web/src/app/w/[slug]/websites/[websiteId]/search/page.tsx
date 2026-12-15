@@ -1,14 +1,49 @@
-import { Search } from "lucide-react";
-import { can, getWebsite, getWebsiteGoogle, parseRange, RANGES, searchPerformance } from "@sge/core";
+import Link from "next/link";
+import { ArrowDown, ArrowUp, ChevronsUpDown, Search } from "lucide-react";
+import {
+  can,
+  defaultQueryDir,
+  getWebsite,
+  getWebsiteGoogle,
+  parseQueryTable,
+  parseRange,
+  QUERY_PAGE_SIZES,
+  RANGES,
+  searchPerformance,
+  type QuerySort,
+  type SortDir
+} from "@sge/core";
 import { TimeSeriesChart } from "@/components/charts";
 import { BarList } from "@/components/data-ui";
 import { ActionForm, SubmitButton } from "@/components/form";
-import { Card, CardHeader, Change, EmptyState, fmtCompact, fmtDate, fmtInt, fmtPct, fmtPos, Kpi, LinkButton, Segmented } from "@/components/ui";
+import { NavSelect } from "@/components/nav-select";
+import { buttonClass, Card, CardHeader, Change, EmptyState, fmtCompact, fmtDate, fmtInt, fmtPct, fmtPos, Kpi, LinkButton, Segmented } from "@/components/ui";
 import { db } from "@/lib/db";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { trackKeywordAction } from "../keywords/actions";
 
 const RANGE_LABELS: Record<string, string> = { "7d": "7 days", "28d": "28 days", "3m": "3 months", "6m": "6 months", "12m": "12 months", "16m": "16 months" };
+
+/** The query table's columns, in order, with the wording of each sort direction. */
+const QUERY_COLUMNS: { key: QuerySort; label: string; asc: string; desc: string; numeric: boolean }[] = [
+  { key: "query", label: "Query", asc: "A to Z", desc: "Z to A", numeric: false },
+  { key: "clicks", label: "Clicks", asc: "low to high", desc: "high to low", numeric: true },
+  { key: "impressions", label: "Impressions", asc: "low to high", desc: "high to low", numeric: true },
+  { key: "ctr", label: "CTR", asc: "low to high", desc: "high to low", numeric: true },
+  { key: "position", label: "Position", asc: "best first", desc: "worst first", numeric: true }
+];
+const SORT_ORDER: [QuerySort, SortDir][] = [
+  ["clicks", "desc"],
+  ["clicks", "asc"],
+  ["impressions", "desc"],
+  ["impressions", "asc"],
+  ["ctr", "desc"],
+  ["ctr", "asc"],
+  ["position", "asc"],
+  ["position", "desc"],
+  ["query", "asc"],
+  ["query", "desc"]
+];
 
 const pagePath = (u: string) => {
   try {
@@ -23,11 +58,30 @@ export default async function SearchPage({ params, searchParams }: PageProps<"/w
   const { slug, websiteId } = await params;
   const sp = await searchParams;
   const range = parseRange(sp.range);
+  const table = parseQueryTable({ sort: sp.qsort, dir: sp.qdir, size: sp.qsize, page: sp.qpage });
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const { website: w } = await getWebsite(db(), actor, access, websiteId);
-  const [linked, p] = await Promise.all([getWebsiteGoogle(db(), actor, access, w.id), searchPerformance(db(), actor, access, w.id, range)]);
+  const [linked, p] = await Promise.all([getWebsiteGoogle(db(), actor, access, w.id), searchPerformance(db(), actor, access, w.id, range, table)]);
   const base = `/w/${slug}/websites/${w.id}`;
   const canTrack = can(access.role, "work.run");
+
+  /** This page with some settings changed. Defaults stay out of the address; table links land back on the table. */
+  const href = (to: { range?: string; sort?: QuerySort; dir?: SortDir; size?: number; page?: number }, anchor = "#queries") => {
+    const sort = to.sort ?? table.sort;
+    const dir = to.dir ?? table.dir;
+    const size = to.size ?? table.pageSize;
+    const page = to.page ?? 1; // any other change starts again from the first page
+    const q = new URLSearchParams();
+    if ((to.range ?? range) !== "28d") q.set("range", to.range ?? range);
+    if (sort !== "clicks") q.set("qsort", sort);
+    if (dir !== defaultQueryDir(sort)) q.set("qdir", dir);
+    if (size !== 10) q.set("qsize", String(size));
+    if (page > 1) q.set("qpage", String(page));
+    const qs = q.toString();
+    return `${base}/search${qs ? `?${qs}` : ""}${anchor}`;
+  };
+  const pageCount = Math.max(1, Math.ceil(p.queryTotal / table.pageSize));
+  const firstRow = (p.queryPage - 1) * table.pageSize + 1;
 
   if (!p.hasData)
     return (
@@ -61,7 +115,7 @@ export default async function SearchPage({ params, searchParams }: PageProps<"/w
         <Segmented
           label="Date range"
           current={range}
-          items={(Object.keys(RANGES) as (keyof typeof RANGES)[]).map((k) => ({ key: k, label: RANGE_LABELS[k]!, href: `${base}/search?range=${k}` }))}
+          items={(Object.keys(RANGES) as (keyof typeof RANGES)[]).map((k) => ({ key: k, label: RANGE_LABELS[k]!, href: href({ range: k }, "") }))}
         />
       </div>
 
@@ -96,24 +150,65 @@ export default async function SearchPage({ params, searchParams }: PageProps<"/w
         </Card>
       </div>
 
-      <Card className="p-0 sm:p-0">
+      <Card id="queries" className="scroll-mt-20 p-0 sm:p-0">
         <div className="p-5 pb-3 sm:p-6 sm:pb-3">
-          <CardHeader title="Top queries" description="What people searched before seeing or clicking your site. Track a query to follow it in Keywords." />
+          <CardHeader
+            title="Top queries"
+            description="What people searched before seeing or clicking your site. Track a query to follow it in Keywords."
+            actions={
+              p.queryTotal > 0 ? (
+                <>
+                  <NavSelect
+                    id="queries-sort"
+                    label="Sort by"
+                    value={`${table.sort}:${table.dir}`}
+                    options={SORT_ORDER.map(([sort, dir]) => {
+                      const col = QUERY_COLUMNS.find((c) => c.key === sort)!;
+                      return { value: `${sort}:${dir}`, label: `${col.label}: ${col[dir]}`, href: href({ sort, dir }) };
+                    })}
+                  />
+                  <NavSelect
+                    id="queries-size"
+                    label="Show"
+                    value={String(table.pageSize)}
+                    options={QUERY_PAGE_SIZES.map((n) => ({ value: String(n), label: `${n} rows`, href: href({ size: n }) }))}
+                  />
+                </>
+              ) : undefined
+            }
+          />
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-y border-border bg-surface-2 text-xs text-muted">
               <tr>
-                <th className="px-6 py-2.5 font-medium">Query</th>
-                <th className="px-4 py-2.5 text-right font-medium">Clicks</th>
-                <th className="px-4 py-2.5 text-right font-medium">Impressions</th>
-                <th className="px-4 py-2.5 text-right font-medium">CTR</th>
-                <th className="px-4 py-2.5 text-right font-medium">Position</th>
+                {QUERY_COLUMNS.map((c) => {
+                  const active = table.sort === c.key;
+                  const next: SortDir = active ? (table.dir === "asc" ? "desc" : "asc") : defaultQueryDir(c.key);
+                  const Icon = !active ? ChevronsUpDown : table.dir === "asc" ? ArrowUp : ArrowDown;
+                  return (
+                    <th
+                      key={c.key}
+                      scope="col"
+                      aria-sort={active ? (table.dir === "asc" ? "ascending" : "descending") : undefined}
+                      className={c.numeric ? "px-4 py-2.5 text-right font-medium" : "px-6 py-2.5 font-medium"}
+                    >
+                      <Link
+                        href={href({ sort: c.key, dir: next })}
+                        title={`Sort by ${c.label}: ${c[next]}`}
+                        className={`inline-flex items-center gap-1 hover:text-foreground ${active ? "text-foreground" : ""}`}
+                      >
+                        {c.label}
+                        <Icon className={`size-3.5 ${active ? "" : "opacity-50"}`} aria-hidden />
+                      </Link>
+                    </th>
+                  );
+                })}
                 {canTrack && <th className="px-6 py-2.5 font-medium"><span className="sr-only">Track</span></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {p.queries.slice(0, 50).map((q) => (
+              {p.queries.map((q) => (
                 <tr key={q.key} className="hover:bg-surface-2">
                   <td className="max-w-[360px] truncate px-6 py-2" title={q.key}>
                     {q.key}
@@ -136,7 +231,38 @@ export default async function SearchPage({ params, searchParams }: PageProps<"/w
             </tbody>
           </table>
         </div>
-        {p.queries.length === 0 && <p className="p-6 text-sm text-subtle">No query data in this period (Google hides rare and personal queries).</p>}
+        {p.queryTotal === 0 ? (
+          <p className="p-6 text-sm text-subtle">No query data in this period (Google hides rare and personal queries).</p>
+        ) : (
+          <nav className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-6 py-3 text-sm" aria-label="Top queries pages">
+            <p className="text-muted">
+              Showing {fmtInt(firstRow)}–{fmtInt(firstRow + p.queries.length - 1)} of {fmtInt(p.queryTotal)} {p.queryTotal === 1 ? "query" : "queries"}
+            </p>
+            <div className="flex items-center gap-2">
+              {p.queryPage > 1 ? (
+                <Link href={href({ page: p.queryPage - 1 })} className={buttonClass("secondary", "h-8 px-3")}>
+                  Previous
+                </Link>
+              ) : (
+                <span aria-disabled className={buttonClass("secondary", "h-8 cursor-not-allowed px-3 opacity-50")}>
+                  Previous
+                </span>
+              )}
+              <span className="tabular-nums text-muted">
+                Page {fmtInt(p.queryPage)} of {fmtInt(pageCount)}
+              </span>
+              {p.queryPage < pageCount ? (
+                <Link href={href({ page: p.queryPage + 1 })} className={buttonClass("secondary", "h-8 px-3")}>
+                  Next
+                </Link>
+              ) : (
+                <span aria-disabled className={buttonClass("secondary", "h-8 cursor-not-allowed px-3 opacity-50")}>
+                  Next
+                </span>
+              )}
+            </div>
+          </nav>
+        )}
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -168,7 +294,7 @@ export default async function SearchPage({ params, searchParams }: PageProps<"/w
         </div>
       </div>
       <p className="text-xs text-subtle">
-        Source: Google Search Console (final data, ~3 days delay). Totals include anonymised queries; query and page tables show the top rows only.
+        Source: Google Search Console (final data, ~3 days delay). Totals include anonymised queries, which the query table can&apos;t list; the page table shows the top rows only.
       </p>
     </div>
   );
