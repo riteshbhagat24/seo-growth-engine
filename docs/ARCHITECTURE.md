@@ -102,7 +102,7 @@ The platform admin area uses a separate `platform_admin` database role with BYPA
 - 15 s total timeout, 5 MB body cap, decompression size cap, allowed content types only;
 - per-host politeness: 1 req/s default, honour `Crawl-delay`, global and per-org concurrency caps;
 - robots.txt fetched and cached for 24 h; disallowed paths are skipped and reported;
-- identifying User-Agent: `SEOGrowthEngineBot/1.0 (+<product-url>/bot)`;
+- identifying User-Agent: `SEOGrowthEngineBot/1.0; +<APP_URL>/bot`, built per request by `botUserAgent()` so it follows the app's address (no address when `APP_URL` is unset, local or not https); `/bot` is a public page that explains the crawler and how to block it;
 - a platform-wide domain blocklist and per-org crawl budgets (from the plan).
 
 ## 6. Job system

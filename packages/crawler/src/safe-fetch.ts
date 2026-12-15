@@ -1,9 +1,8 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { Agent, request } from "undici";
+import { botUserAgent } from "./identity";
 import { isPublicAddress } from "./ip-guard";
-
-export const USER_AGENT = "Mozilla/5.0 (compatible; SEOGrowthEngineBot/1.0; +https://seo-growth-engine-nine.vercel.app/bot)";
 
 export type Resolver = (hostname: string) => Promise<{ address: string; family: number }[]>;
 
@@ -159,7 +158,7 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
         bodyTimeout: remaining,
         signal: AbortSignal.timeout(remaining),
         headers: {
-          "user-agent": USER_AGENT,
+          "user-agent": botUserAgent(),
           accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
           ...(body !== undefined ? { "content-length": String(Buffer.byteLength(body)) } : {}),
           ...opts.headers

@@ -29,6 +29,7 @@ beforeAll(async () => {
       );
     }
     if (path === "/post-see-other" && req.method === "POST") return res.writeHead(303, { location: "/ok" }).end();
+    if (path === "/ua") return res.writeHead(200, { "content-type": "text/plain" }).end(String(req.headers["user-agent"]));
     if (path === "/png") return res.writeHead(200, { "content-type": "image/png" }).end("PNG");
     if (path === "/bytes") return res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([0x89, 0x50, 0xff, 0x00, 0xfe]));
     if (path === "/slow") return setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end("late"), 2_000);
@@ -160,6 +161,21 @@ describe("safeFetch: submissions (POST) and headers", () => {
     const r = await safeFetch(`http://site.test:${port}/to-metadata`, { ...fixture, followRedirects: false });
     expect(r.status).toBe(302);
     expect(r.responseHeaders?.location).toBe("http://169.254.169.254/latest/meta-data/");
+  });
+
+  it("introduces itself with the address the app has at the time of the request", async () => {
+    const before = process.env.APP_URL;
+    try {
+      process.env.APP_URL = "https://app.example.com";
+      expect((await safeFetch(`http://site.test:${port}/ua`, fixture)).body).toBe("Mozilla/5.0 (compatible; SEOGrowthEngineBot/1.0; +https://app.example.com/bot)");
+      process.env.APP_URL = "https://moved.example.com/";
+      expect((await safeFetch(`http://site.test:${port}/ua`, fixture)).body).toBe("Mozilla/5.0 (compatible; SEOGrowthEngineBot/1.0; +https://moved.example.com/bot)");
+      delete process.env.APP_URL;
+      expect((await safeFetch(`http://site.test:${port}/ua`, fixture)).body).toBe("Mozilla/5.0 (compatible; SEOGrowthEngineBot/1.0)");
+    } finally {
+      if (before === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = before;
+    }
   });
 
   it("vetUrl resolves once and refuses private answers (for the browser egress proxy)", async () => {

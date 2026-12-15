@@ -49,5 +49,5 @@ pnpm --filter @sge/worker once  # one worker batch (what the cPanel cron runs)
 Backlink checks on a serverless deployment: the web app (Vercel) never starts a browser. When a listing page's HTML
 has no link but its scripts mention the website, the check is queued as `backlinks.verify_browser` for a worker with
 Chromium. Where no full worker runs, schedule `scripts/browser-checks-once.sh` (e.g. launchd every 30 minutes) on a
-machine with `npx playwright install chromium`; it reads only `APP_DATABASE_URL` and `WORKER_DATABASE_URL` from
-`.env.neon` and claims only those checks.
+machine with `npx playwright install chromium`; it reads only `APP_DATABASE_URL`, `WORKER_DATABASE_URL` and, when
+present, `APP_URL` (the address the crawler names in its User-Agent) from `.env.neon`, and claims only those checks.
