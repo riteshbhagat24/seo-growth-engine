@@ -23,6 +23,7 @@ import {
   listKeywords,
   nextWindow,
   parseCsv,
+  parseQueryTable,
   searchPerformance,
   setWebsiteProperties,
   syncWebsiteNow,
@@ -31,6 +32,7 @@ import {
   addWebsite,
   type GoogleDeps
 } from "../src/index";
+import type { QueryTable } from "../src/index";
 import { closeAll, db, makeAgency, ownerInTenant } from "./helpers";
 
 process.env.ENCRYPTION_KEY ??= "ab".repeat(32);
@@ -276,6 +278,45 @@ describe("Search Console and Analytics sync", () => {
     expect(t.totals).toEqual({ sessions: 700, engagedSessions: 532, keyEvents: 42 });
     expect(t.referrers).toEqual([{ key: "partner.com", sessions: 140, engagedSessions: 112, keyEvents: 14 }]);
     expect(t.channels[0]!.key).toBe("google / organic");
+  });
+
+  it("the query table sorts and pages across every query", async () => {
+    const at = (t: Partial<QueryTable>) =>
+      searchPerformance(db, a.owner, a.ownerAccess, websiteId, "28d", { sort: "clicks", dir: "desc", page: 1, pageSize: 10, ...t });
+    const keys = async (t: Partial<QueryTable>) => (await at(t)).queries.map((q) => q.key);
+    // Per day: "running shoes" 5 clicks / 40 impressions / position 3, "trail boots" 2 / 30 / 9, "Running Shoes" 1 / 10 / 7.
+    expect(await keys({})).toEqual(["running shoes", "trail boots", "Running Shoes"]);
+    expect(await keys({ dir: "asc" })).toEqual(["Running Shoes", "trail boots", "running shoes"]);
+    expect(await keys({ sort: "impressions", dir: "asc" })).toEqual(["Running Shoes", "trail boots", "running shoes"]);
+    expect(await keys({ sort: "ctr", dir: "desc" })).toEqual(["running shoes", "Running Shoes", "trail boots"]);
+    expect(await keys({ sort: "position", dir: "asc" })).toEqual(["running shoes", "Running Shoes", "trail boots"]);
+    expect(await keys({ sort: "position", dir: "desc" })).toEqual(["trail boots", "Running Shoes", "running shoes"]);
+    expect(await keys({ sort: "query", dir: "asc" })).toEqual(["running shoes", "Running Shoes", "trail boots"]);
+    expect(await keys({ sort: "query", dir: "desc" })).toEqual(["trail boots", "running shoes", "Running Shoes"]);
+
+    // Paging: the total counts every query, and a page past the end gives the last page.
+    const second = await at({ pageSize: 2, page: 2 });
+    expect(second).toMatchObject({ queryTotal: 3, queryPage: 2 });
+    expect(second.queries.map((q) => q.key)).toEqual(["Running Shoes"]);
+    const past = await at({ pageSize: 2, page: 99 });
+    expect(past).toMatchObject({ queryTotal: 3, queryPage: 2 });
+    expect(past.queries).toHaveLength(1);
+    // The totals above the table don't depend on it.
+    expect(second.totals).toEqual({ clicks: 280, impressions: 2800, ctr: 0.1, position: 5 });
+
+    // Unknown settings never reach the SQL: they fall back to the default order and sane sizes.
+    const odd = await at({ sort: "clicks; drop table gsc_daily" as never, dir: "sideways" as never, pageSize: 5000, page: -3 });
+    expect(odd.queries.map((q) => q.key)).toEqual(["running shoes", "trail boots", "Running Shoes"]);
+    expect(odd.queryPage).toBe(1);
+  });
+
+  it("reads the query table's settings from the address", () => {
+    const fallback = { sort: "clicks", dir: "desc", page: 1, pageSize: 10 };
+    expect(parseQueryTable({})).toEqual(fallback);
+    expect(parseQueryTable({ sort: "position" })).toMatchObject({ sort: "position", dir: "asc" }); // best first
+    expect(parseQueryTable({ sort: "query", dir: "desc", size: "50", page: "3" })).toEqual({ sort: "query", dir: "desc", page: 3, pageSize: 50 });
+    expect(parseQueryTable({ sort: "nope", dir: "up", size: "7", page: "0" })).toEqual(fallback);
+    expect(parseQueryTable({ sort: ["clicks", "ctr"], size: 20, page: "1e3" })).toEqual(fallback);
   });
 
   it("keeps data out of other workspaces and client scopes", async () => {
