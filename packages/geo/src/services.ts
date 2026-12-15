@@ -3,8 +3,8 @@
  * in its own transaction (`inWorkspace`), so RLS limits it to the member's
  * client scope, checks the permission, and turns failures into AppErrors.
  */
-import { ZodError, z } from "zod";
-import { AppError, assertId, inWorkspace, isUniqueViolation, requireAction, type Action, type Actor, type Member, type WorkspaceAccess } from "@sge/core";
+import { z } from "zod";
+import { AppError, assertId, type Actor, type WorkspaceAccess } from "@sge/core";
 import type { Db } from "@sge/db";
 import { CLAUDE_MODELS, ENGINE_IDS, ENGINES, isEngineId, type EngineId } from "./engines";
 import { ALERT_RULES, ALERT_TYPES, checkWithHistory, isAlertType, loadAlertRules, type AlertRule, type AlertSeverity, type AlertType } from "./alerts";
@@ -25,50 +25,14 @@ import {
   type GeoSettings,
   type ScanEstimate
 } from "./scans";
-import { audit, NotFoundError, SqlTx } from "./sql";
+import { parse, run, visibleWebsite } from "./service-kit";
+import { audit, type SqlTx } from "./sql";
 import type { Entity } from "./types";
 import { cleanDomain, countryCode, splitList } from "./util";
 
 export const MAX_PROMPTS = 50;
 export const MAX_COMPETITORS = 10;
 export const PROMPT_STAGES = ["discovery", "consideration", "comparison", "brand"] as const;
-
-function toAppError(e: unknown): unknown {
-  if (e instanceof AppError) return e;
-  if (e instanceof ScanRefused) return new AppError("conflict", e.message);
-  if (e instanceof NotFoundError) return new AppError("not_found", "Not found");
-  if (e instanceof ZodError) return new AppError("invalid_input", e.issues[0]?.message ?? "Invalid input");
-  if (isUniqueViolation(e, "geo_scans_one_running_uq")) return new AppError("conflict", "A scan is already running for this website.");
-  if (isUniqueViolation(e)) return new AppError("conflict", "That already exists");
-  return e;
-}
-
-/** Schema parse whose failures become user-facing AppErrors (the schemas carry the wording). */
-function parse<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
-  try {
-    return schema.parse(value);
-  } catch (e) {
-    throw toAppError(e);
-  }
-}
-
-async function run<T>(db: Db, actor: Actor, access: WorkspaceAccess, action: Action, fn: (tx: SqlTx, member: Member) => Promise<T>): Promise<T> {
-  try {
-    return await inWorkspace(db, actor, access, async (tx, member) => {
-      requireAction(member.role, action);
-      return fn(new SqlTx(tx, access.workspace.id), member);
-    });
-  } catch (e) {
-    throw toAppError(e);
-  }
-}
-
-async function visibleWebsite(tx: SqlTx, websiteId: string) {
-  assertId(websiteId, "Website");
-  const w = await tx.maybe<{ id: string; domain: string; display_name: string | null }>(`select id, domain, display_name from websites where id = $1`, [websiteId]);
-  if (!w) throw new AppError("not_found", "Website not found");
-  return w;
-}
 
 /* ─────────────────────────────── Overview data ─────────────────────────────── */
 
@@ -249,6 +213,8 @@ export interface AnswerFilters {
   brand?: "yes" | "no" | null;
   sentiment?: "positive" | "neutral" | "negative" | null;
   status?: "ok" | "error" | null;
+  /** One answer by id (links from other pages). */
+  responseId?: string | null;
   page?: number;
 }
 
@@ -284,6 +250,10 @@ function answerWhere(f: AnswerFilters): { sql: string; params: unknown[] } {
     where.push(`r.prompt_id = $${params.push(f.promptId)}`);
   }
   if (f.status === "ok" || f.status === "error") where.push(`r.status = $${params.push(f.status)}`);
+  if (f.responseId) {
+    assertId(f.responseId, "Answer");
+    where.push(`r.id = $${params.push(f.responseId)}`);
+  }
   if (f.brand === "yes" || f.brand === "no") {
     where.push(`${f.brand === "yes" ? "" : "not "}exists (select 1 from geo_mentions m where m.response_id = r.id and m.entity_key = 'brand' and m.mentioned)`);
   }

@@ -23,6 +23,7 @@ export default async function AnswersPage({ params, searchParams }: PageProps<"/
     brand: one(sp.brand) as "yes" | "no" | null,
     sentiment: one(sp.sentiment) as "positive" | "neutral" | "negative" | null,
     status: one(sp.status) as "ok" | "error" | null,
+    responseId: one(sp.answer),
     page: Number(one(sp.page) ?? 1) || 1
   };
   const result = await listAnswers(db(), actor, access, websiteId, filters);
@@ -94,8 +95,19 @@ export default async function AnswersPage({ params, searchParams }: PageProps<"/
         <button type="submit" className={buttonClass("secondary")}>
           Filter
         </button>
-        <span className="ml-auto self-center text-xs text-muted">{result.total} answers</span>
+        <span className="ml-auto self-center text-xs text-muted">
+          {result.total} answer{result.total === 1 ? "" : "s"}
+        </span>
       </form>
+
+      {filters.responseId && (
+        <p className="text-sm text-muted">
+          Showing one answer.{" "}
+          <Link className="text-brand hover:underline" href={qs(1)}>
+            Show all answers in this scan
+          </Link>
+        </p>
+      )}
 
       {result.rows.length === 0 ? (
         <p className="py-8 text-center text-sm text-muted">No answers match these filters.</p>
