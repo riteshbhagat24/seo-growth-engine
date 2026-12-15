@@ -30,6 +30,7 @@ beforeAll(async () => {
     }
     if (path === "/post-see-other" && req.method === "POST") return res.writeHead(303, { location: "/ok" }).end();
     if (path === "/png") return res.writeHead(200, { "content-type": "image/png" }).end("PNG");
+    if (path === "/bytes") return res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([0x89, 0x50, 0xff, 0x00, 0xfe]));
     if (path === "/slow") return setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end("late"), 2_000);
     res.writeHead(404, { "content-type": "text/html" }).end("nope");
   });
@@ -117,6 +118,15 @@ describe("safeFetch: against a fixture server", () => {
     expect(await code(safeFetch(`http://site.test:${port}/big`, { ...fixture, maxBytes: 10_000 }))).toBe("too_large");
     expect(await code(safeFetch(`http://site.test:${port}/png`, fixture))).toBe("bad_content_type");
     expect(await code(safeFetch(`http://site.test:${port}/slow`, { ...fixture, timeoutMs: 300 }))).toBe("timeout");
+  });
+
+  it("returns raw bytes for binary responses, still under the size limit", async () => {
+    const res = await safeFetch(`http://site.test:${port}/bytes`, { ...fixture, binary: true, contentTypes: ["image/"] });
+    // 0xff and 0xfe would not survive a round trip through a UTF-8 string.
+    expect(res.bytes?.equals(Buffer.from([0x89, 0x50, 0xff, 0x00, 0xfe]))).toBe(true);
+    expect(res.body).toBe("");
+    expect((await safeFetch(`http://site.test:${port}/ok`, fixture)).bytes).toBeUndefined();
+    expect(await code(safeFetch(`http://site.test:${port}/big`, { ...fixture, binary: true, maxBytes: 10_000 }))).toBe("too_large");
   });
 
   it("returns non-2xx responses rather than throwing", async () => {
