@@ -1814,3 +1814,132 @@ export const geoAlerts = pgTable(
     check("geo_alerts_severity_ck", inList("severity", ["critical", "warning", "info"]))
   ]
 );
+
+/* ─────────── GEO phase 3: prompt ideas, brand facts, content plan, content check ─────────── */
+
+export const GEO_IDEA_SOURCES = ["searches", "generated", "claude"] as const;
+export const GEO_IDEA_STATUSES = ["new", "tracked", "dismissed"] as const;
+const GEO_STAGE_CHECK = sql`stage is null or stage in ('discovery', 'consideration', 'comparison', 'brand')`;
+
+/**
+ * Prompts worth tracking. Search and template ideas are re-derived on every read; the row keeps the
+ * status (new, tracked, dismissed) so a dismissal survives. norm = the question's content words,
+ * sorted, so near-identical wordings share one row.
+ */
+export const geoPromptIdeas = pgTable(
+  "geo_prompt_ideas",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    text: text("text").notNull(),
+    norm: text("norm").notNull(),
+    source: text("source").notNull(),
+    stage: text("stage"),
+    reason: text("reason").notNull().default(""),
+    /** Searches: { count, engines, scans }. Claude: { model }. */
+    evidence: json<Record<string, unknown>>("evidence", {}),
+    status: text("status").notNull().default("new"),
+    createdAt: created(),
+    updatedAt: tsz("updated_at")
+  },
+  (t) => [
+    websiteFk("geo_prompt_ideas_website_fk", t),
+    uniqueIndex("geo_prompt_ideas_norm_uq").on(t.websiteId, t.norm),
+    check("geo_prompt_ideas_source_ck", inList("source", GEO_IDEA_SOURCES)),
+    check("geo_prompt_ideas_status_ck", inList("status", GEO_IDEA_STATUSES)),
+    check("geo_prompt_ideas_stage_ck", GEO_STAGE_CHECK)
+  ]
+);
+
+/** Facts the brand confirms. Keywords show that an answer states the fact. */
+export const geoBrandFacts = pgTable(
+  "geo_brand_facts",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    category: text("category").notNull().default(""),
+    fact: text("fact").notNull(),
+    keywords: textArray("keywords"),
+    createdAt: created(),
+    updatedAt: tsz("updated_at")
+  },
+  (t) => [websiteFk("geo_brand_facts_website_fk", t), index("geo_brand_facts_website_idx").on(t.websiteId)]
+);
+
+/** Claude's accuracy checks: statements from answers that contradict a fact. Latest one is shown. */
+export const geoFactChecks = pgTable(
+  "geo_fact_checks",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    scanId: uuid("scan_id").references(() => geoScans.id, { onDelete: "set null" }),
+    model: text("model"),
+    statements: integer("statements").notNull().default(0),
+    costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+    findings: json<unknown[]>("findings", []),
+    createdByUserId: uuid("created_by_user_id"),
+    createdAt: created()
+  },
+  (t) => [websiteFk("geo_fact_checks_website_fk", t), index("geo_fact_checks_website_idx").on(t.websiteId, t.createdAt)]
+);
+
+export const GEO_CONTENT_TYPES = ["article", "comparison", "faq", "listicle_pitch", "review_profile", "outreach", "other"] as const;
+export const GEO_CONTENT_STATUSES = ["idea", "writing", "review", "published"] as const;
+
+/** Pages, pitches and listings planned to win more AI mentions. */
+export const geoContentItems = pgTable(
+  "geo_content_items",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    title: text("title").notNull(),
+    type: text("type").notNull().default("article"),
+    status: text("status").notNull().default("idea"),
+    dueDate: date("due_date"),
+    promptId: uuid("prompt_id").references(() => geoPrompts.id, { onDelete: "set null" }),
+    targetSite: text("target_site").notNull().default(""),
+    notes: text("notes").notNull().default(""),
+    publishedUrl: text("published_url").notNull().default(""),
+    /** Set while the status is published: the day "Did it help?" measures from. */
+    publishedOn: date("published_on"),
+    /** The suggestion it came from, e.g. "prompt:<id>" or "site:example.com". */
+    source: text("source").notNull().default(""),
+    createdAt: created(),
+    updatedAt: tsz("updated_at").notNull().defaultNow()
+  },
+  (t) => [
+    websiteFk("geo_content_items_website_fk", t),
+    index("geo_content_items_website_idx").on(t.websiteId, t.dueDate),
+    check("geo_content_items_type_ck", inList("type", GEO_CONTENT_TYPES)),
+    check("geo_content_items_status_ck", inList("status", GEO_CONTENT_STATUSES))
+  ]
+);
+
+/** Saved drafts scored by the content check (the rules' results, plus Claude's review when asked for). */
+export const geoContentChecks = pgTable(
+  "geo_content_checks",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    title: text("title").notNull().default(""),
+    promptId: uuid("prompt_id").references(() => geoPrompts.id, { onDelete: "set null" }),
+    targetPrompt: text("target_prompt").notNull().default(""),
+    body: text("body").notNull(),
+    wordCount: integer("word_count").notNull().default(0),
+    score: integer("score").notNull().default(0),
+    results: json<Record<string, unknown>>("results", {}),
+    review: jsonb("review").$type<Record<string, unknown>>(),
+    createdByUserId: uuid("created_by_user_id"),
+    createdAt: created()
+  },
+  (t) => [
+    websiteFk("geo_content_checks_website_fk", t),
+    index("geo_content_checks_website_idx").on(t.websiteId, t.createdAt),
+    check("geo_content_checks_score_ck", sql`score between 0 and 100`)
+  ]
+);
