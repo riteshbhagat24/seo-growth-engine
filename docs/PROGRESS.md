@@ -367,6 +367,18 @@ Known gaps / remaining work:
 - **Evidence retention** by plan, and the M7 cadence refinements (daily checks for new links, monthly for lost), are follow-ups; links are re-checked weekly.
 - **Search-engine discovery** is manual by design (query templates); a bring-your-own-key search provider is not built.
 
+## GEO phase 1 — AI visibility tracking ✅ (2026-12-15)
+
+New package `@sge/geo` and an **AI visibility** tab on each website: Overview, Engines, Prompts, Competitors, Citations, Answers, Scans and Settings, plus a CSV per scan.
+
+- **Engines:** ChatGPT (OpenAI Responses API with web search), Claude (Sonnet 5.5 by default, Opus 5.5 selectable, web search, server-side refusal fallback), Gemini (Google Search grounding) and Perplexity (Sonar). Each workspace pastes its own keys under Settings → Integrations; keys are encrypted like the PageSpeed key.
+- **Scoring:** Claude Haiku 5.5 with structured output reads each answer for mentions, rank, tone, evidence and other brands; without an Anthropic key (or if it fails) word rules score it instead, and the answer records which was used.
+- **Spending cap:** $50 a month per workspace by default, editable. Each answer reserves its estimated cost before it runs; scans stop at the cap. Costs come from list prices (Perplexity reports its own).
+- **Scans** run as `geo.scan` jobs within the 45-second web job budget (per-engine lanes, 3 attempts per answer). Daily or weekly schedules use a `geo.schedule` row. A 401/403 marks the key's last error and fails that engine's remaining answers.
+- **Simulated mode** makes up deterministic answers for free, labelled everywhere, so a website can be set up and shown without keys.
+- **Data:** migrations 0014 (8 tables) and 0015 (forced RLS, tenant isolation, website visibility for client-scoped members). Run them on Neon by hand after merge.
+- **Tests:** 24 in `@sge/geo` (simulated and stubbed live scans, cancel, cap refusal, a 401 key, schedules, cross-workspace isolation); checked in a browser on a local database with a simulated scan.
+
 ## Seed directory dataset (reviewed for M6, 2026-11-23)
 
 `packages/db/seed/link_sources.csv`: 108 free or freemium listing sites, research-checked on 2026-11-16. Reviewed and loaded by migration 0013, merged with the standalone's curated list (139 global sources): **all manual-only** (none of these destinations has granted automation), all `unverified`, and four UGC communities (Reddit, Hacker News, Quora, GrowthHackers) retired because posting there to obtain links breaks their rules. The table below is the original research summary.

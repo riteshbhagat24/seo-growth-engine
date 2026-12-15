@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@sge/backlinks": "workspace:^",
+    "@sge/geo": "workspace:^",
     "@sge/config": "workspace:*",
     "@sge/core": "workspace:^",
     "@sge/db": "workspace:*",

@@ -1,11 +1,19 @@
 import { notFound } from "next/navigation";
-import { BarChart3, Gauge } from "lucide-react";
-import { can, getGoogleConnection, getKeyIntegration, GA4_SCOPE, GSC_SCOPE } from "@sge/core";
+import { BarChart3, Bot, Gauge } from "lucide-react";
+import { can, getGoogleConnection, getKeyIntegration, GA4_SCOPE, GSC_SCOPE, KEY_PROVIDERS } from "@sge/core";
+import { geoBudget } from "@sge/geo";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, Field, Input, LinkButton, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
 import { currentActor, requireWorkspace } from "@/lib/session";
-import { disconnectGoogleAction, removePsiKeyAction, savePsiKeyAction } from "./actions";
+import { disconnectGoogleAction, removeEngineKeyAction, removePsiKeyAction, saveAiBudgetAction, saveEngineKeyAction, savePsiKeyAction } from "./actions";
+
+const AI_ENGINES = [
+  { provider: "openai", name: "OpenAI", label: "OpenAI API key (ChatGPT)", where: "platform.openai.com → API keys" },
+  { provider: "anthropic", name: "Anthropic", label: "Anthropic API key (Claude, and answer scoring)", where: "Claude Console → API keys" },
+  { provider: "gemini", name: "Gemini", label: "Gemini API key", where: "Google AI Studio → Get API key" },
+  { provider: "perplexity", name: "Perplexity", label: "Perplexity API key", where: "perplexity.ai → Settings → API" }
+] as const;
 
 const GOOGLE_MESSAGES: Record<string, { tone: "success" | "error" | "info"; text: string }> = {
   connected: { tone: "success", text: "Google connected. Now link each website to its Search Console and Analytics properties in the website's Settings tab." },
@@ -24,7 +32,12 @@ export default async function IntegrationsPage({ params, searchParams }: PagePro
   const sp = await searchParams;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   if (!can(access.role, "integrations.manage")) notFound();
-  const [psi, google] = await Promise.all([getKeyIntegration(db(), actor, access, "psi"), getGoogleConnection(db(), actor, access)]);
+  const [psi, google, budget, ...engineKeys] = await Promise.all([
+    getKeyIntegration(db(), actor, access, "psi"),
+    getGoogleConnection(db(), actor, access),
+    geoBudget(db(), actor, access),
+    ...AI_ENGINES.map((e) => getKeyIntegration(db(), actor, access, e.provider))
+  ]);
   const gmsg = typeof sp.google === "string" ? GOOGLE_MESSAGES[sp.google] : undefined;
   const reason = typeof sp.reason === "string" ? sp.reason.slice(0, 160) : null;
 
@@ -32,7 +45,7 @@ export default async function IntegrationsPage({ params, searchParams }: PagePro
     <>
       <PageHeader
         title="Integrations"
-        description="Connect free services with your own credentials. Keys are encrypted at rest and only used for this workspace. Nothing here is ever billed by us."
+        description="Connect services with your own credentials. Keys are encrypted at rest and only used for this workspace. We never bill for them: AI engine use is billed by each provider to your own account."
       />
       <div className="flex max-w-3xl flex-col gap-6">
         <Card>
@@ -79,6 +92,81 @@ export default async function IntegrationsPage({ params, searchParams }: PagePro
               {google.status === "expired" ? "Reconnect Google" : "Connect Google"}
             </LinkButton>
           )}
+        </Card>
+        <Card id="ai-engines">
+          <CardHeader
+            icon={<Bot className="size-4" />}
+            title="AI engines (AI visibility)"
+            description="Keys for the engines that AI visibility scans ask. Each provider bills your own account for what scans use, so keep a monthly cap below."
+          />
+          <ul className="mt-2 divide-y divide-border">
+            {AI_ENGINES.map((e, i) => {
+              const k = engineKeys[i]!;
+              return (
+                <li key={e.provider} className="py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium">{e.label}</div>
+                      <div className="text-xs text-muted">{e.where}</div>
+                    </div>
+                    <Badge tone={k.connected ? "success" : "neutral"}>{k.connected ? `Connected ${k.keyHint ?? ""}` : "Not connected"}</Badge>
+                  </div>
+                  {sp.saved === e.provider && k.connected && (
+                    <div className="mt-3">
+                      <Alert tone="success">Key saved and encrypted.</Alert>
+                    </div>
+                  )}
+                  {sp.removed === e.provider && !k.connected && (
+                    <div className="mt-3">
+                      <Alert tone="success">Key removed.</Alert>
+                    </div>
+                  )}
+                  {k.lastError && (
+                    <div className="mt-3">
+                      <Alert tone="error">Last error: {k.lastError}</Alert>
+                    </div>
+                  )}
+                  <div className="mt-3 flex flex-wrap items-end gap-3">
+                    <ActionForm key={k.keyHint ?? "none"} action={saveEngineKeyAction.bind(null, slug, e.provider)} className="flex min-w-64 flex-1 flex-wrap items-end gap-3">
+                      <div className="min-w-56 flex-1">
+                        <Field label={k.connected ? `Replace ${e.name} API key` : `${e.name} API key`} htmlFor={`key-${e.provider}`}>
+                          <Input
+                            id={`key-${e.provider}`}
+                            name="key"
+                            type="password"
+                            autoComplete="off"
+                            required
+                            minLength={20}
+                            maxLength={260}
+                            placeholder={KEY_PROVIDERS[e.provider].example}
+                          />
+                        </Field>
+                      </div>
+                      <SubmitButton pending="Saving…">Save {e.name} key</SubmitButton>
+                    </ActionForm>
+                    {k.connected && (
+                      <ActionForm action={removeEngineKeyAction.bind(null, slug, e.provider)} confirm={`Remove the ${e.label}?`}>
+                        <SubmitButton variant="ghost">Remove {e.name} key</SubmitButton>
+                      </ActionForm>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="mt-2 border-t border-border pt-4">
+            <h3 className="text-sm font-medium">Monthly spending cap</h3>
+            <p className="mt-0.5 text-sm text-muted">
+              Spent this month: ${budget.spentUsd.toFixed(2)} of ${budget.budgetUsd.toFixed(2)} (estimated from list prices). Scans stop when the cap is reached; it
+              resets on the 1st (UTC).
+            </p>
+            <ActionForm action={saveAiBudgetAction.bind(null, slug)} className="mt-3 flex flex-wrap items-end gap-3">
+              <Field label="Cap in US dollars" htmlFor="ai-budget">
+                <Input id="ai-budget" name="budget" type="number" min={0} max={10000} step="1" required defaultValue={String(budget.budgetUsd)} className="w-32" />
+              </Field>
+              <SubmitButton pending="Saving…">Save cap</SubmitButton>
+            </ActionForm>
+          </div>
         </Card>
         <Card>
           <div className="flex flex-wrap items-start justify-between gap-3">

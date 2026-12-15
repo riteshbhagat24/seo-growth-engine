@@ -1558,3 +1558,204 @@ export type OnpageAnalysis = typeof onpageAnalyses.$inferSelect;
 export type Integration = typeof integrations.$inferSelect;
 export type WebsiteGoogle = typeof websiteGoogle.$inferSelect;
 export type Keyword = typeof keywords.$inferSelect;
+
+/* ───────────────── GEO: AI-assistant visibility (@sge/geo) ──────────────────
+ * One brand per website. A scan asks every active prompt on every chosen engine
+ * (runs_per_prompt times); each answer is a geo_responses row, scored into
+ * geo_mentions (one per tracked entity) and geo_citations. Competitors and prompts
+ * are switched off, never deleted, so old scans keep their history.
+ */
+export const GEO_ENGINES = ["chatgpt", "claude", "gemini", "perplexity"] as const;
+
+/** Workspace-wide GEO settings: the monthly spending cap for engine calls. */
+export const geoWorkspaceSettings = pgTable("geo_workspace_settings", {
+  organizationId: uuid("organization_id")
+    .primaryKey()
+    .references(() => organizations.id, { onDelete: "cascade" }),
+  monthlyBudgetUsd: numeric("monthly_budget_usd", { precision: 10, scale: 2 }).notNull().default("50"),
+  /** Running total of engine + scoring spend for `spent_month` (first day of a UTC month). */
+  spentMonth: date("spent_month"),
+  spentUsd: numeric("spent_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+  ...timestamps
+});
+
+export const geoSettings = pgTable(
+  "geo_settings",
+  {
+    websiteId: uuid("website_id").primaryKey(),
+    organizationId: uuid("organization_id").notNull(),
+    brandName: text("brand_name").notNull(),
+    brandAliases: textArray("brand_aliases"),
+    category: text("category"),
+    country: text("country"),
+    engines: text("engines").array().notNull().default(sql`'{chatgpt,claude,gemini,perplexity}'::text[]`),
+    runsPerPrompt: integer("runs_per_prompt").notNull().default(2),
+    schedule: text("schedule").notNull().default("off"),
+    mode: text("mode").notNull().default("live"),
+    claudeModel: text("claude_model").notNull().default("claude-sonnet-5-5"),
+    scoring: text("scoring").notNull().default("auto"),
+    ...timestamps
+  },
+  (t) => [
+    websiteFk("geo_settings_website_fk", t),
+    index("geo_settings_org_idx").on(t.organizationId),
+    check("geo_settings_schedule_ck", inList("schedule", ["off", "daily", "weekly"])),
+    check("geo_settings_mode_ck", inList("mode", ["live", "simulated"])),
+    check("geo_settings_scoring_ck", inList("scoring", ["auto", "rules"])),
+    check("geo_settings_runs_ck", sql`runs_per_prompt between 1 and 5`)
+  ]
+);
+
+export const geoCompetitors = pgTable(
+  "geo_competitors",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    name: text("name").notNull(),
+    aliases: textArray("aliases"),
+    domain: text("domain"),
+    active: boolean("active").notNull().default(true),
+    createdAt: created()
+  },
+  (t) => [
+    websiteFk("geo_competitors_website_fk", t),
+    index("geo_competitors_website_idx").on(t.websiteId),
+    uniqueIndex("geo_competitors_name_uq").on(t.websiteId, sql`lower(${t.name})`)
+  ]
+);
+
+export const geoPrompts = pgTable(
+  "geo_prompts",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    text: text("text").notNull(),
+    stage: text("stage"),
+    active: boolean("active").notNull().default(true),
+    createdAt: created()
+  },
+  (t) => [
+    websiteFk("geo_prompts_website_fk", t),
+    index("geo_prompts_website_idx").on(t.websiteId),
+    uniqueIndex("geo_prompts_text_uq").on(t.websiteId, sql`lower(${t.text})`),
+    check("geo_prompts_stage_ck", sql`stage is null or stage in ('discovery', 'consideration', 'comparison', 'brand')`)
+  ]
+);
+
+export const geoScans = pgTable(
+  "geo_scans",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    status: text("status").notNull().default("running"),
+    trigger: text("trigger").notNull().default("manual"),
+    engines: textArray("engines"),
+    runsPerPrompt: integer("runs_per_prompt").notNull(),
+    totalJobs: integer("total_jobs").notNull(),
+    doneJobs: integer("done_jobs").notNull().default(0),
+    failedJobs: integer("failed_jobs").notNull().default(0),
+    costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+    simulated: boolean("simulated").notNull().default(false),
+    error: text("error"),
+    createdByUserId: uuid("created_by_user_id"),
+    createdAt: created(),
+    finishedAt: tsz("finished_at")
+  },
+  (t) => [
+    websiteFk("geo_scans_website_fk", t),
+    index("geo_scans_website_idx").on(t.websiteId, t.createdAt),
+    index("geo_scans_org_month_idx").on(t.organizationId, t.createdAt),
+    uniqueIndex("geo_scans_one_running_uq").on(t.websiteId).where(sql`status = 'running'`),
+    check("geo_scans_status_ck", inList("status", ["running", "done", "failed", "cancelled"])),
+    check("geo_scans_trigger_ck", inList("trigger", ["manual", "schedule"]))
+  ]
+);
+
+export const geoResponses = pgTable(
+  "geo_responses",
+  {
+    id: dbId(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    scanId: uuid("scan_id")
+      .notNull()
+      .references(() => geoScans.id, { onDelete: "cascade" }),
+    promptId: uuid("prompt_id")
+      .notNull()
+      .references(() => geoPrompts.id, { onDelete: "cascade" }),
+    engine: text("engine").notNull(),
+    runIndex: integer("run_index").notNull(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    model: text("model"),
+    answer: text("answer"),
+    searchQueries: json<string[]>("search_queries", []),
+    otherBrands: json<string[]>("other_brands", []),
+    analyzer: text("analyzer"),
+    latencyMs: integer("latency_ms"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+    error: text("error"),
+    simulated: boolean("simulated").notNull().default(false),
+    createdAt: created(),
+    answeredAt: tsz("answered_at")
+  },
+  (t) => [
+    websiteFk("geo_responses_website_fk", t),
+    uniqueIndex("geo_responses_slot_uq").on(t.scanId, t.promptId, t.engine, t.runIndex),
+    index("geo_responses_scan_idx").on(t.scanId, t.status),
+    index("geo_responses_website_idx").on(t.websiteId, t.answeredAt),
+    check("geo_responses_status_ck", inList("status", ["pending", "ok", "error"])),
+    check("geo_responses_engine_ck", inList("engine", GEO_ENGINES))
+  ]
+);
+
+/** One row per tracked entity per answer. entity_key is 'brand' or 'competitor:<id>'. */
+export const geoMentions = pgTable(
+  "geo_mentions",
+  {
+    responseId: uuid("response_id")
+      .notNull()
+      .references(() => geoResponses.id, { onDelete: "cascade" }),
+    entityKey: text("entity_key").notNull(),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    mentioned: boolean("mentioned").notNull(),
+    rank: integer("rank"),
+    sentiment: text("sentiment"),
+    evidence: text("evidence")
+  },
+  (t) => [
+    primaryKey({ name: "geo_mentions_pk", columns: [t.responseId, t.entityKey] }),
+    websiteFk("geo_mentions_website_fk", t),
+    check("geo_mentions_sentiment_ck", sql`sentiment is null or sentiment in ('positive', 'neutral', 'negative')`)
+  ]
+);
+
+export const geoCitations = pgTable(
+  "geo_citations",
+  {
+    id: dbId(),
+    responseId: uuid("response_id")
+      .notNull()
+      .references(() => geoResponses.id, { onDelete: "cascade" }),
+    organizationId: uuid("organization_id").notNull(),
+    websiteId: uuid("website_id").notNull(),
+    url: text("url").notNull(),
+    domain: text("domain").notNull(),
+    title: text("title"),
+    kind: text("kind").notNull(),
+    ownerKey: text("owner_key")
+  },
+  (t) => [
+    websiteFk("geo_citations_website_fk", t),
+    index("geo_citations_response_idx").on(t.responseId),
+    check("geo_citations_kind_ck", inList("kind", ["cited", "source"]))
+  ]
+);
+
+export type GeoSettingsRow = typeof geoSettings.$inferSelect;
