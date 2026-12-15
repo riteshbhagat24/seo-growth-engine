@@ -24,6 +24,7 @@ export default async function WebsiteLayout({ children, params }: LayoutProps<"/
     { href: `${base}/traffic`, label: "Traffic" },
     { href: `${base}/onpage`, label: "On-page" },
     { href: `${base}/backlinks`, label: "Backlinks" },
+    { href: `${base}/ai`, label: "AI visibility" },
     ...(can(access.role, "websites.manage") ? [{ href: `${base}/settings`, label: "Settings" }] : [])
   ];
 

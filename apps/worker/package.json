@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@sge/backlinks": "workspace:^",
+    "@sge/geo": "workspace:^",
     "@sge/config": "workspace:*",
     "@sge/db": "workspace:*",
     "dotenv": "^17.0.0",

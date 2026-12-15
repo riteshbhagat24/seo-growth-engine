@@ -4,6 +4,7 @@ import { createDb, getPool } from "@sge/db";
 import { serverEnv } from "@sge/config";
 import { jobHandlers } from "@sge/core";
 import { backlinkJobHandlers } from "@sge/backlinks";
+import { geoJobHandlers } from "@sge/geo";
 import { runTick } from "@sge/jobs";
 
 /**
@@ -31,7 +32,7 @@ async function main() {
   // Backlink submissions through Playwright need Chromium on this host (`npx playwright install chromium`).
   // Set BACKLINKS_BROWSER=off where it isn't installed: browser jobs then wait for a worker that has it.
   const browser = process.env.BACKLINKS_BROWSER !== "off";
-  const handlers = { ...jobHandlers({ psiApiKey: env.PSI_API_KEY }), ...backlinkJobHandlers({ browser, workerId: WORKER_ID }) };
+  const handlers = { ...jobHandlers({ psiApiKey: env.PSI_API_KEY }), ...backlinkJobHandlers({ browser, workerId: WORKER_ID }), ...geoJobHandlers() };
   const only = (process.env.WORKER_JOB_TYPES ?? "")
     .split(",")
     .map((t) => t.trim())

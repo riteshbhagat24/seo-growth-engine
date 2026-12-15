@@ -12,3 +12,4 @@ CREATE DATABASE sge_test_core OWNER app_owner;
 CREATE ROLE worker_user LOGIN PASSWORD 'worker_user' NOBYPASSRLS;
 CREATE DATABASE sge_test_jobs OWNER app_owner;
 CREATE DATABASE sge_test_backlinks OWNER app_owner;
+CREATE DATABASE sge_test_geo OWNER app_owner;

@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { createDb } from "@sge/db";
 import { jobHandlers } from "@sge/core";
 import { backlinkJobHandlers } from "@sge/backlinks";
+import { geoJobHandlers } from "@sge/geo";
 import { runTick } from "@sge/jobs";
 import { serverEnv } from "@sge/config";
 import { db } from "./db";
@@ -21,7 +22,7 @@ function workerDb() {
 
 export function processJobs(opts: { organizationId?: string; budgetMs?: number } = {}) {
   // No browser here: browser-form submissions are left (queued) for the worker, which has Chromium.
-  const handlers = { ...jobHandlers({ psiApiKey: serverEnv().PSI_API_KEY }), ...backlinkJobHandlers({ browser: false, workerId: "web" }) };
+  const handlers = { ...jobHandlers({ psiApiKey: serverEnv().PSI_API_KEY }), ...backlinkJobHandlers({ browser: false, workerId: "web" }), ...geoJobHandlers() };
   return runTick({
     workerDb: workerDb(),
     appDb: db(),

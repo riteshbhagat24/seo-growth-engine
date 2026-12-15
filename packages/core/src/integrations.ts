@@ -6,11 +6,20 @@ import { decryptSecret, encryptSecret, keyHint } from "./secrets";
 
 const { integrations } = schema;
 
-/** Providers that take a simple API key (OAuth providers arrive in M5). */
-export type KeyProvider = "psi";
+/** Providers that take a simple API key: PageSpeed Insights, and the four AI engines the GEO module asks. */
+export type KeyProvider = "psi" | "openai" | "anthropic" | "gemini" | "perplexity";
+
+export const KEY_PROVIDERS: Record<KeyProvider, { label: string; format: RegExp; example: string }> = {
+  psi: { label: "Google API key", format: /^[A-Za-z0-9_-]{20,128}$/, example: "AIza…" },
+  openai: { label: "OpenAI API key", format: /^sk-[A-Za-z0-9_-]{20,250}$/, example: "sk-…" },
+  anthropic: { label: "Anthropic API key", format: /^sk-ant-[A-Za-z0-9_-]{20,250}$/, example: "sk-ant-…" },
+  gemini: { label: "Google AI Studio API key", format: /^[A-Za-z0-9_-]{20,128}$/, example: "AIza…" },
+  perplexity: { label: "Perplexity API key", format: /^pplx-[A-Za-z0-9_-]{20,250}$/, example: "pplx-…" }
+};
+
+export const isKeyProvider = (v: string): v is KeyProvider => Object.hasOwn(KEY_PROVIDERS, v);
 
 const aadFor = (organizationId: string, provider: string) => `${organizationId}:${provider}`;
-const KEY_FORMAT = /^[A-Za-z0-9_-]{20,128}$/;
 
 export interface IntegrationStatus {
   connected: boolean;
@@ -36,7 +45,8 @@ export async function getKeyIntegration(db: Db, actor: Actor, access: WorkspaceA
 
 export async function setApiKey(db: Db, actor: Actor, access: WorkspaceAccess, provider: KeyProvider, rawKey: string): Promise<void> {
   const key = rawKey.trim();
-  if (!KEY_FORMAT.test(key)) throw new AppError("invalid_input", "That doesn't look like a Google API key");
+  const spec = KEY_PROVIDERS[provider];
+  if (!spec?.format.test(key)) throw new AppError("invalid_input", `That doesn't look like ${/^[aeiou]/i.test(spec?.label ?? "") ? "an" : "a"} ${spec?.label ?? "API key"}`);
   await inWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "integrations.manage");
     const values = {
