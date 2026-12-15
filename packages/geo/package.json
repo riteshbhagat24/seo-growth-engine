@@ -6,7 +6,9 @@
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./draft": "./src/draft.ts"
+    "./draft": "./src/draft.ts",
+    "./logs": "./src/logs.ts",
+    "./traffic": "./src/traffic.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -19,6 +21,7 @@
     "@sge/core": "workspace:^",
     "@sge/db": "workspace:*",
     "@sge/jobs": "workspace:^",
+    "@sge/seo-rules": "workspace:^",
     "pg": "^8.16.0",
     "uuidv7": "^1.0.2",
     "zod": "^4.1.0"

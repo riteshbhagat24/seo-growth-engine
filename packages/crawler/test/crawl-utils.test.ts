@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractPage, looksLikeHtml, normalizeCrawlUrl, parseRobots, parseSitemap, sameSite } from "../src/crawl-utils";
+import { extractPage, looksLikeHtml, normalizeCrawlUrl, parseLlmsTxt, parseRobots, parseSitemap, robotsVerdicts, sameSite } from "../src/crawl-utils";
 
 describe("normalizeCrawlUrl", () => {
   it.each([
@@ -77,5 +77,69 @@ describe("parseSitemap", () => {
     });
     const index = `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://example.com/s1.xml</loc></sitemap></sitemapindex>`;
     expect(parseSitemap(index, "https://example.com/sitemap.xml")).toEqual({ pages: [], sitemaps: ["https://example.com/s1.xml"] });
+  });
+});
+
+describe("robotsVerdicts", () => {
+  const ROBOTS = [
+    "User-agent: GPTBot",
+    "Disallow: /",
+    "",
+    "User-agent: ClaudeBot",
+    "User-agent: Claude-SearchBot",
+    "Disallow: /private",
+    "Allow: /",
+    "",
+    "User-agent: *",
+    "Disallow: /admin",
+    "Allow: /admin/public"
+  ].join("\n");
+  const judge = robotsVerdicts("https://site.test/robots.txt", 200, ROBOTS);
+
+  it("uses the bot's own group, else *, and names the deciding line", () => {
+    expect(judge("https://site.test/", "GPTBot")).toEqual({ allowed: false, line: "Disallow: /", group: "GPTBot" });
+    expect(judge("https://site.test/", "ClaudeBot")).toEqual({ allowed: true, line: "Allow: /", group: "ClaudeBot" });
+    expect(judge("https://site.test/private/x", "Claude-SearchBot")).toMatchObject({ allowed: false, line: "Disallow: /private" });
+    expect(judge("https://site.test/", "PerplexityBot")).toEqual({ allowed: true, line: null, group: "*" });
+    expect(judge("https://site.test/admin/x", "PerplexityBot")).toMatchObject({ allowed: false, line: "Disallow: /admin", group: "*" });
+    // Longest match wins.
+    expect(judge("https://site.test/admin/public/a", "OAI-SearchBot")).toMatchObject({ allowed: true, line: "Allow: /admin/public" });
+  });
+
+  it("matches tokens case-insensitively and ignores versions in user-agent lines", () => {
+    const j = robotsVerdicts("https://site.test/robots.txt", 200, "user-agent: gptbot/1.1\ndisallow: /\n");
+    expect(j("https://site.test/", "GPTBot")).toEqual({ allowed: false, line: "disallow: /", group: "GPTBot" });
+    expect(j("https://site.test/", "ClaudeBot")).toEqual({ allowed: true, line: null, group: null });
+  });
+
+  it("follows RFC 9309 for missing and unreachable files, and won't judge other hosts", () => {
+    expect(robotsVerdicts("https://site.test/robots.txt", 404, "")("https://site.test/", "GPTBot")).toEqual({ allowed: true, line: null, group: null });
+    expect(robotsVerdicts("https://site.test/robots.txt", 503, "")("https://site.test/", "GPTBot")).toMatchObject({ allowed: false });
+    expect(robotsVerdicts("https://site.test/robots.txt", 0, "")("https://site.test/", "GPTBot")).toMatchObject({ allowed: false });
+    expect(judge("https://other.test/", "GPTBot").allowed).toBeNull();
+  });
+});
+
+describe("parseLlmsTxt", () => {
+  it("reads the title and counts Markdown links", () => {
+    const body = "# Futuready Media\n\n> Digital marketing agency.\n\n## Services\n- [SEO](https://x.test/seo): search\n- [Ads](/ads)\n[broken](\n";
+    expect(parseLlmsTxt(200, body)).toEqual({ status: 200, found: true, bytes: Buffer.byteLength(body), title: "Futuready Media", links: 2, note: null });
+  });
+
+  it("explains files that don't count", () => {
+    expect(parseLlmsTxt(404, "")).toMatchObject({ found: false, note: null });
+    expect(parseLlmsTxt(500, "")).toMatchObject({ found: false, note: "Returned HTTP 500." });
+    expect(parseLlmsTxt(0, "")).toMatchObject({ found: false, note: "Couldn't be fetched." });
+    expect(parseLlmsTxt(200, "<!doctype html><html>", "text/plain")).toMatchObject({ found: false, note: "The address returns a web page, not a text file." });
+    expect(parseLlmsTxt(200, "hello", "text/html; charset=utf-8")).toMatchObject({ found: false });
+    expect(parseLlmsTxt(200, "  \n")).toMatchObject({ found: false, note: "The file is empty." });
+    expect(parseLlmsTxt(200, "Just text\n- [a](/a)")).toMatchObject({ found: true, title: null, links: 1, note: 'It doesn\'t start with a "# Title" line.' });
+  });
+
+  it("stays fast on hostile input", () => {
+    const evil = "[".repeat(100_000) + "](" + "(".repeat(100_000);
+    const t = performance.now();
+    parseLlmsTxt(200, `# T\n${evil}`);
+    expect(performance.now() - t).toBeLessThan(500);
   });
 });

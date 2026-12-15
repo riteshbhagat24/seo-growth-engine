@@ -95,6 +95,40 @@ export function parseRobots(robotsUrl: string, status: number, body: string): Ro
   };
 }
 
+export interface AgentVerdict {
+  /** null when the URL can't be judged (another host). */
+  allowed: boolean | null;
+  /** The robots.txt line that decided it, if any rule matched. */
+  line: string | null;
+  /** The user-agent group used: the bot's own, "*", or null (no robots.txt rules). */
+  group: string | null;
+}
+
+/**
+ * Judges a URL for any crawler's user-agent token, following RFC 9309 like
+ * parseRobots: the bot's own group, else "*"; the longest matching rule wins.
+ */
+export function robotsVerdicts(robotsUrl: string, status: number, body: string): (url: string, agent: string) => AgentVerdict {
+  if (status >= 400 && status < 500) return () => ({ allowed: true, line: null, group: null });
+  if (status === 0 || status >= 500) return () => ({ allowed: false, line: null, group: null });
+  const text = body.slice(0, 500 * 1024);
+  const r = robotsParser(robotsUrl, text);
+  const lines = text.split(/\r\n|\r|\n/);
+  const groups = new Set<string>();
+  for (const l of lines) {
+    const m = /^\s*user-agent\s*:\s*([^#\s]+)/i.exec(l);
+    if (m) groups.add(m[1]!.toLowerCase().split("/")[0]!.trim());
+  }
+  return (url, agent) => {
+    const allowed = r.isAllowed(url, agent);
+    if (allowed === undefined) return { allowed: null, line: null, group: null };
+    const n = r.getMatchingLineNumber(url, agent);
+    const token = agent.toLowerCase();
+    const group = groups.has(token) ? agent : groups.has("*") ? "*" : null;
+    return { allowed, line: typeof n === "number" && n > 0 ? (lines[n - 1] ?? "").trim().slice(0, 200) : null, group };
+  };
+}
+
 /* ─────────────────────────────── Sitemaps ───────────────────────────────── */
 
 export interface ParsedSitemap {
@@ -111,4 +145,35 @@ export function parseSitemap(xml: string, sitemapUrl: string): ParsedSitemap {
       .map((el) => normalizeCrawlUrl($(el).text().trim(), sitemapUrl))
       .filter((u): u is string => u !== null);
   return { pages: locs("urlset > url > loc"), sitemaps: locs("sitemapindex > sitemap > loc") };
+}
+
+/* ─────────────────────────────── llms.txt ───────────────────────────────── */
+
+export interface LlmsTxtInfo {
+  /** HTTP status; 0 when it couldn't be fetched. */
+  status: number;
+  /** True when the file exists and is text (not an HTML page served for every URL). */
+  found: boolean;
+  bytes: number;
+  /** The "# Title" line llms.txt files start with. */
+  title: string | null;
+  links: number;
+  /** Why it doesn't count, when it doesn't. */
+  note: string | null;
+}
+
+const MD_LINK = /\[[^[\]\n]*\]\([^()\s]*\)/g;
+
+/** Reads the parts of an llms.txt file worth reporting. Linear-time patterns only. */
+export function parseLlmsTxt(status: number, body: string, contentType = "text/plain"): LlmsTxtInfo {
+  const base = { status, bytes: Buffer.byteLength(body), title: null, links: 0 };
+  if (status === 0) return { ...base, found: false, note: "Couldn't be fetched." };
+  if (status >= 300) return { ...base, found: false, note: status === 404 ? null : `Returned HTTP ${status}.` };
+  if (/html/i.test(contentType) || /^\s*<(?:!doctype|html)/i.test(body.slice(0, 200)))
+    return { ...base, found: false, note: "The address returns a web page, not a text file." };
+  const text = body.slice(0, 512 * 1024);
+  if (!text.trim()) return { ...base, found: false, note: "The file is empty." };
+  const first = text.split(/\r?\n/, 50).find((l) => l.trim() !== "") ?? "";
+  const title = /^#\s+\S/.test(first) ? first.replace(/^#\s+/, "").trim().slice(0, 200) : null;
+  return { ...base, found: true, title, links: (text.match(MD_LINK) ?? []).length, note: title ? null : "It doesn't start with a \"# Title\" line." };
 }

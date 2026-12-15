@@ -46,6 +46,18 @@ describe("extractSeo", () => {
     expect(extractSeo("<title>x</title>", "https://a.test/").noindex).toBe(false);
   });
 
+  it("spots nosnippet and max-snippet:0 in meta tags and headers", () => {
+    const snip = (head: string, headers: Record<string, string> = {}) => extractSeo(`<head>${head}</head>`, "https://a.test/", { headers }).nosnippet;
+    expect(s.nosnippet).toBe(false);
+    expect(snip(`<meta name="robots" content="index, nosnippet">`)).toBe(true);
+    expect(snip(`<meta name="googlebot" content="max-snippet:0">`)).toBe(true);
+    expect(snip("", { "x-robots-tag": "max-snippet: 0, noarchive" })).toBe(true);
+    expect(snip(`<meta name="robots" content="max-snippet:0.5">`)).toBe(false);
+    expect(snip(`<meta name="robots" content="max-snippet:-1">`)).toBe(false);
+    expect(snip(`<meta name="robots" content="max-snippet:05">`)).toBe(false);
+    expect(snip(`<meta name="robots" content="max-snippet:160">`)).toBe(false);
+  });
+
   it("collects headings, hreflang and structured data", () => {
     expect(s.h1).toEqual(["Blue widgets", "Also blue"]);
     expect(s.h2).toEqual(["Sizes"]);

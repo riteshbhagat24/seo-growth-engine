@@ -15,6 +15,8 @@ export interface PageSeo {
   canonicalCount: number;
   noindex: boolean;
   nofollow: boolean;
+  /** nosnippet or max-snippet:0: search and AI answers may not quote the page. Absent on pages crawled before it was added. */
+  nosnippet?: boolean;
   lang: string | null;
   viewport: boolean;
   metaRefresh: boolean;
@@ -152,6 +154,7 @@ export function extractSeo(html: string, pageUrl: string, opts: { headers?: Reco
     canonicalCount: canonicals.length,
     noindex: /\b(noindex|none)\b/.test(robots),
     nofollow: /\b(nofollow|none)\b/.test(robots),
+    nosnippet: /\bnosnippet\b|\bmax-snippet\s*:\s*0(?![\d.])/.test(robots),
     lang: clean($("html").attr("lang") ?? "") || null,
     viewport: metaByName("viewport").some((v) => v !== ""),
     metaRefresh: $("meta[http-equiv]").toArray().some((el) => ($(el).attr("http-equiv") ?? "").toLowerCase() === "refresh"),

@@ -5,6 +5,7 @@ import {
   extractSeo,
   looksLikeHtml,
   normalizeCrawlUrl,
+  parseLlmsTxt,
   parseRobots,
   parseSitemap,
   safeFetch,
@@ -172,6 +173,7 @@ export interface CrawlHandlerOptions {
 }
 
 const HTML_TYPES = ["text/html", "application/xhtml+xml"];
+const LLMS_TYPES = ["text/plain", "text/markdown", "text/x-markdown", "application/octet-stream"];
 const DEFAULT_FETCH_TIMEOUT_MS = 12_000;
 
 export function createCrawlHandler(o: CrawlHandlerOptions = {}): JobHandler {
@@ -225,6 +227,18 @@ export function createCrawlHandler(o: CrawlHandlerOptions = {}): JobHandler {
         await finish("failed", "robots.txt couldn't be fetched, so the crawler stays out (RFC 9309). Check the site is online.");
         return { done: true };
       }
+      // llms.txt, for the AI readiness checks. Optional: failures are recorded, never fatal.
+      const llmsUrl = `${site.origin}/llms.txt`;
+      let llms = parseLlmsTxt(0, "");
+      if (!robots.isAllowed(llmsUrl)) llms = { ...llms, note: "robots.txt stops the auditor from reading it." };
+      else
+        try {
+          const r = await fetchFn(llmsUrl, { timeoutMs: FETCH_TIMEOUT_MS, maxBytes: 512 * 1024, contentTypes: LLMS_TYPES });
+          llms = parseLlmsTxt(r.status, r.status < 300 ? r.body : "", r.contentType);
+        } catch (e) {
+          llms = e instanceof SafeFetchError && e.code === "bad_content_type" ? parseLlmsTxt(200, "<html>", "text/html") : llms;
+        }
+      await t((tx) => tx.update(crawls).set({ llmsTxt: llms }).where(eq(crawls.id, crawlId)));
       const sitemapPages = await readSitemaps(robots.sitemaps.length ? robots.sitemaps : [`${site.origin}/sitemap.xml`], site.hostname, fetchFn, FETCH_TIMEOUT_MS);
       if (sitemapPages.length) {
         await t(async (tx) => {

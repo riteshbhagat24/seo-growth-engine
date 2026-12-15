@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, schema, sql, withContext, type Db,
 import type { Audit, AuditIssue, Crawl } from "@sge/db/schema";
 import { safeFetch, SafeFetchError, urlHash, type PageSeo, type SafeFetchOptions, type SafeFetchResult } from "@sge/crawler";
 import { cancelJob, type JobHandler } from "@sge/jobs";
-import { compareIssues, RULES, runAudit, SEVERITY_RANK, type AuditPage, type ExternalCheck, type RuleDiff, type Severity } from "@sge/seo-rules";
+import { aiReadiness, compareIssues, RULES, runAudit, SEVERITY_RANK, type AuditPage, type ExternalCheck, type RuleDiff, type Severity } from "@sge/seo-rules";
 import { audit as auditLog } from "./audit";
 import { assertId, inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
 import { cancelCrawl, createCrawl } from "./crawls";
@@ -348,6 +348,15 @@ export function createAuditAnalyzeHandler(o: AuditHandlerOptions = {}): JobHandl
         externalChecks: ext.filter((e) => e.outcome).map((e) => ({ url: e.url, outcome: e.outcome as ExternalCheck["outcome"], httpStatus: e.httpStatus }))
       });
 
+      const ai = aiReadiness({
+        startUrl: crawl.startUrl,
+        robotsStatus: crawl.robotsStatus,
+        robotsTxt: crawl.robotsTxt,
+        llmsTxt: crawl.llmsTxt ?? null,
+        sitemapUrlCount: crawl.sitemapUrls,
+        pages
+      });
+
       await tx.delete(auditIssues).where(eq(auditIssues.auditId, auditId));
       for (let i = 0; i < result.issues.length; i += 500)
         await tx.insert(auditIssues).values(
@@ -371,7 +380,7 @@ export function createAuditAnalyzeHandler(o: AuditHandlerOptions = {}): JobHandl
           critical: result.stats.critical,
           warning: result.stats.warning,
           notice: result.stats.notice,
-          summary: { rules: ruleCounts, stats: { ...result.stats } },
+          summary: { rules: ruleCounts, stats: { ...result.stats }, ai: ai as unknown as Record<string, unknown> },
           finishedAt: new Date()
         })
         .where(eq(audits.id, auditId));
