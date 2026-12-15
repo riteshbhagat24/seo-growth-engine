@@ -85,7 +85,7 @@ export default async function PromptsPage({ params, searchParams }: PageProps<"/
                       <td className="px-3 py-2.5">{r?.leader ? <span className={r.leader.type === "brand" ? "font-medium text-brand" : ""}>{r.leader.name}</span> : <span className="text-subtle">–</span>}</td>
                       {canEdit && (
                         <td className="px-5 py-2.5 text-right">
-                          <ActionForm action={setPromptActiveAction.bind(null, slug, websiteId, p.id, !p.active)} compact>
+                          <ActionForm key={String(p.active)} action={setPromptActiveAction.bind(null, slug, websiteId, p.id, !p.active)} compact>
                             <SubmitButton variant="ghost" size="sm" pending="…">
                               {p.active ? "Switch off" : "Switch on"}
                             </SubmitButton>

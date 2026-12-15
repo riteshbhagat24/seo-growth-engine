@@ -184,3 +184,11 @@ describe("countryCode", () => {
     expect(countryCode("Narnia")).toBe("Narnia");
   });
 });
+
+describe("roundAway", () => {
+  it("rounds halves away from zero", async () => {
+    const { roundAway } = await import("../src/util");
+    expect([roundAway(37.5), roundAway(-37.5), roundAway(-0.4), roundAway(2.49)]).toEqual([38, -38, 0, 2]);
+  });
+});
+

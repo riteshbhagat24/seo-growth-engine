@@ -19,7 +19,14 @@ import {
   geoHome,
   geoJobHandlers,
   geoScanReport,
+  GEO_ALERTS_JOB,
+  listAlerts,
   listAnswers,
+  markAlertsRead,
+  recheckAlerts,
+  saveAlertRules,
+  unreadAlertCount,
+  buildReport,
   saveGeoSettings,
   setCompetitorActive,
   setMonthlyBudget,
@@ -71,13 +78,14 @@ const SETTINGS = (over: Partial<GeoSettingsInput> = {}): GeoSettingsInput => ({
   ...over
 });
 
-async function drain(orgId: string, rounds = 20) {
+/** Runs queued GEO jobs for a workspace; `skip` leaves those job types queued. */
+async function drain(orgId: string, rounds = 20, skip: string[] = []) {
   for (let i = 0; i < rounds; i++) {
     const r = await runTick({
       workerDb,
       appDb: db,
       handlers: geoJobHandlers(),
-      types: Object.keys(geoJobHandlers()),
+      types: Object.keys(geoJobHandlers()).filter((t) => !skip.includes(t)),
       workerId: `test-${i}`,
       budgetMs: 20_000,
       maxJobMs: 15_000,
@@ -232,3 +240,151 @@ describe("live scan (stubbed provider)", () => {
     expect(scans[0]).toMatchObject({ trigger: "schedule", status: "done" });
   });
 });
+
+/** Runs SQL as the table owner inside one workspace (RLS is forced, so the owner needs app.org_id too). */
+async function asOwner(orgId: string, sql: string, params: unknown[] = []) {
+  const c = await owner.connect();
+  try {
+    await c.query("begin");
+    await c.query(`select set_config('app.org_id', $1, true)`, [orgId]);
+    const r = await c.query(sql, params);
+    await c.query("commit");
+    return r.rows;
+  } catch (e) {
+    await c.query("rollback");
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+/** Sets every brand / competitor mention in a scan, so comparisons are predictable. */
+const setMentions = (orgId: string, scanId: string, brand: boolean, competitor: boolean) =>
+  asOwner(
+    orgId,
+    `update geo_mentions m set mentioned = case when m.entity_key = 'brand' then $2::boolean else $3::boolean end,
+            rank = null, sentiment = case when (m.entity_key = 'brand' and $2::boolean) or (m.entity_key <> 'brand' and $3::boolean) then 'neutral' end
+     from geo_responses r where r.id = m.response_id and r.scan_id = $1`,
+    [scanId, brand, competitor]
+  );
+
+describe("alerts", () => {
+  let w: Awaited<ReturnType<typeof makeWorkspace>>;
+  let first: string;
+  let second: string;
+
+  beforeAll(async () => {
+    w = await makeWorkspace("Alerts Agency");
+    await saveGeoSettings(db, w.actor, w.access, w.websiteId, SETTINGS({ engines: ["chatgpt", "claude"] }));
+    await addPrompts(db, w.actor, w.access, w.websiteId, "best digital agency in dubai\nseo agency for startups", "discovery");
+    await addCompetitor(db, w.actor, w.access, w.websiteId, { name: "Brandwise", aliases: "", domain: "" });
+  });
+
+  it("checks each finished scan against the previous one", async () => {
+    first = (await startScan(db, w.actor, w.access, w.websiteId)).scanId;
+    await drain(w.orgId);
+    expect((await scanRow(w.orgId, first)).alerts_checked_at).not.toBeNull();
+    expect((await listAlerts(db, w.actor, w.access, w.websiteId)).total).toBe(0);
+    await setMentions(w.orgId, first, true, false);
+
+    // Score the second scan, then rig its answers before the alerts job runs.
+    second = (await startScan(db, w.actor, w.access, w.websiteId)).scanId;
+    await drain(w.orgId, 20, [GEO_ALERTS_JOB]);
+    expect((await scanRow(w.orgId, second)).alerts_checked_at).toBeNull();
+    await setMentions(w.orgId, second, false, true);
+    await drain(w.orgId);
+
+    const list = await listAlerts(db, w.actor, w.access, w.websiteId);
+    expect(list.rows.map((a) => a.type).sort()).toEqual([
+      "competitor_overtakes",
+      "engine_drop",
+      "engine_drop",
+      "prompt_lost",
+      "prompt_lost",
+      "visibility_drop"
+    ]);
+    expect(list).toMatchObject({ total: 6, unread: 6 });
+    expect(list.rows[0]).toMatchObject({ severity: "critical", scan_id: second, simulated: true });
+    expect(list.rows.find((a) => a.type === "visibility_drop")!.title).toBe("Visibility fell 100 points");
+    expect(list.rows.find((a) => a.type === "competitor_overtakes")!.link).toBe(`competitors?scan=${second}`);
+    expect(await unreadAlertCount(db, w.actor, w.access, w.websiteId)).toBe(6);
+    expect((await listAlerts(db, w.actor, w.access, w.websiteId, { type: "engine_drop" })).total).toBe(2);
+
+    // Checking again adds nothing.
+    expect(await recheckAlerts(db, w.actor, w.access, w.websiteId)).toBe(0);
+    expect((await listAlerts(db, w.actor, w.access, w.websiteId)).total).toBe(6);
+  });
+
+  it("marks alerts read and unread", async () => {
+    const [a] = (await listAlerts(db, w.actor, w.access, w.websiteId)).rows;
+    expect(await markAlertsRead(db, w.actor, w.access, w.websiteId, [a!.id], true)).toBe(1);
+    expect(await markAlertsRead(db, w.actor, w.access, w.websiteId, [a!.id], true)).toBe(0);
+    expect(await unreadAlertCount(db, w.actor, w.access, w.websiteId)).toBe(5);
+    expect((await listAlerts(db, w.actor, w.access, w.websiteId, { unread: true })).total).toBe(5);
+    await markAlertsRead(db, w.actor, w.access, w.websiteId, [a!.id], false);
+    expect(await markAlertsRead(db, w.actor, w.access, w.websiteId, null, true)).toBe(6);
+    expect(await unreadAlertCount(db, w.actor, w.access, w.websiteId)).toBe(0);
+  });
+
+  it("applies saved rules", async () => {
+    await expect(
+      saveAlertRules(db, w.actor, w.access, w.websiteId, [{ type: "engine_drop", enabled: true, threshold: 500 }])
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await saveAlertRules(db, w.actor, w.access, w.websiteId, [
+      { type: "visibility_drop", enabled: false, threshold: 5 },
+      { type: "prompt_lost", enabled: false, threshold: 99 },
+      { type: "engine_drop", enabled: true, threshold: 60 }
+    ]);
+    const { rules } = await listAlerts(db, w.actor, w.access, w.websiteId);
+    expect(rules.find((r) => r.type === "engine_drop")).toEqual({ type: "engine_drop", enabled: true, threshold: 60 });
+    expect(rules.find((r) => r.type === "prompt_lost")).toEqual({ type: "prompt_lost", enabled: false, threshold: null });
+    expect(rules.find((r) => r.type === "position_slip")).toEqual({ type: "position_slip", enabled: true, threshold: 0.5 });
+
+    await asOwner(w.orgId, `delete from geo_alerts where website_id = $1`, [w.websiteId]);
+    expect(await recheckAlerts(db, w.actor, w.access, w.websiteId)).toBe(3);
+    const list = await listAlerts(db, w.actor, w.access, w.websiteId);
+    expect(list.rows.map((a) => a.type).sort()).toEqual(["competitor_overtakes", "engine_drop", "engine_drop"]);
+  });
+
+  it("stores alerts from older, never-checked scans as read", async () => {
+    await asOwner(w.orgId, `delete from geo_alerts where website_id = $1`, [w.websiteId]);
+    await asOwner(w.orgId, `update geo_scans set alerts_checked_at = null where website_id = $1`, [w.websiteId]);
+    await asOwner(w.orgId, `update geo_scans set failed_jobs = 1 where id = $1`, [first]);
+    expect(await recheckAlerts(db, w.actor, w.access, w.websiteId)).toBe(3);
+    const rows = (await listAlerts(db, w.actor, w.access, w.websiteId)).rows;
+    const old = rows.find((a) => a.scan_id === first)!;
+    expect(old).toMatchObject({ type: "failed_requests", severity: "warning" });
+    expect(old.read_at).not.toBeNull();
+    expect(rows.filter((a) => a.scan_id === second && !a.read_at)).toHaveLength(3);
+    expect((await scanRow(w.orgId, first)).alerts_checked_at).not.toBeNull();
+  });
+
+  it("builds a report for the scan", async () => {
+    const report = (await geoScanReport(db, w.actor, w.access, w.websiteId, second))!;
+    const r = buildReport({
+      website: report.website,
+      settings: report.settings,
+      entities: report.entities,
+      data: report.data,
+      previousData: report.previousData,
+      prompts: report.prompts,
+      activePrompts: 2
+    });
+    expect(r.summary[0]).toContain("down 100 points");
+    expect(r.drops).toHaveLength(2);
+    // Simulated citations are random, so "get listed" may or may not come first.
+    expect(r.steps.map((s) => s.title)).toContain("Create content for the 2 prompts that never mention you");
+    expect(r.steps.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("are invisible to another workspace", async () => {
+    const other = await makeWorkspace("Nosy Alerts");
+    await expect(listAlerts(db, other.actor, other.access, w.websiteId)).rejects.toMatchObject({ code: "not_found" });
+    await expect(markAlertsRead(db, other.actor, other.access, w.websiteId, null, true)).rejects.toMatchObject({ code: "not_found" });
+    await expect(recheckAlerts(db, other.actor, other.access, w.websiteId)).rejects.toMatchObject({ code: "not_found" });
+    const seen = await tenant(db, other.orgId, (tx) => tx.q(`select id from geo_alerts`));
+    expect(seen).toHaveLength(0);
+    expect(await unreadAlertCount(db, w.actor, w.access, w.websiteId)).toBe(3);
+  });
+});
+

@@ -6,6 +6,7 @@ import { workspaceApiKey, recordIntegrationError, type KeyProvider } from "@sge/
 import type { Db } from "@sge/db";
 import { enqueue, type JobHandler } from "@sge/jobs";
 import { ownerOf, scoreAnswer } from "./analyze";
+import type { CitationRow, MentionRow, ResponseRow, ScanData } from "./metrics";
 import { ENGINES, EngineError, isEngineId, modelFor, simulate, typicalAnswerCost, type EngineId, type EngineResult } from "./engines";
 import { estimateCost, TYPICAL_SCORING } from "./pricing";
 import { audit, SqlTx, tenant } from "./sql";
@@ -14,6 +15,8 @@ import { cleanDomain } from "./util";
 
 export const GEO_SCAN_JOB = "geo.scan";
 export const GEO_SCHEDULE_JOB = "geo.schedule";
+/** Checks a finished scan against the website's alert rules. */
+export const GEO_ALERTS_JOB = "geo.alerts";
 export const SCHEDULE_MINUTES = { daily: 1440, weekly: 10080 } as const;
 
 /** Tries per answer before it is recorded as failed (timeouts and rate limits only). */
@@ -84,6 +87,25 @@ export async function loadSettings(tx: SqlTx, websiteId: string): Promise<GeoSet
 }
 
 /** The brand first, then active competitors (oldest first). */
+/** One scan's answered rows: what every report and alert is computed from. */
+export async function loadScanData(tx: SqlTx, scanId: string): Promise<ScanData> {
+  const responses = await tx.q<ResponseRow>(
+    `select id, engine, prompt_id, search_queries, other_brands from geo_responses where scan_id = $1 and status = 'ok'`,
+    [scanId]
+  );
+  const mentions = await tx.q<MentionRow>(
+    `select m.response_id, m.entity_key, m.mentioned, m.rank, m.sentiment, m.evidence
+     from geo_mentions m join geo_responses r on r.id = m.response_id where r.scan_id = $1 and r.status = 'ok'`,
+    [scanId]
+  );
+  const citations = await tx.q<CitationRow>(
+    `select c.response_id, c.url, c.domain, c.title, c.kind, c.owner_key
+     from geo_citations c join geo_responses r on r.id = c.response_id where r.scan_id = $1 and r.status = 'ok'`,
+    [scanId]
+  );
+  return { responses, mentions, citations };
+}
+
 export async function loadEntities(tx: SqlTx, websiteId: string, settings?: GeoSettings | null): Promise<Entity[]> {
   const s = settings ?? (await loadSettings(tx, websiteId));
   if (!s) return [];
@@ -220,14 +242,25 @@ export async function createScan(
 
 /** Marks a finished scan done (or failed when no answer came back). */
 async function finishScan(tx: SqlTx, scanId: string, note?: string): Promise<void> {
-  await tx.exec(
+  const finished = await tx.maybe<{ website_id: string }>(
     `update geo_scans set
        status = case when done_jobs > 0 then 'done' else 'failed' end,
        error = coalesce($2, error, case when done_jobs = 0 then 'No engine returned an answer' end),
        finished_at = now()
-     where id = $1 and status = 'running'`,
+     where id = $1 and status = 'running'
+     returning website_id`,
     [scanId, note ?? null]
   );
+  if (!finished) return;
+  // Alerts run as their own job, so a problem there never fails the scan.
+  await enqueue(tx.tx, {
+    type: GEO_ALERTS_JOB,
+    organizationId: tx.orgId,
+    websiteId: finished.website_id,
+    payload: { scanId },
+    idempotencyKey: `${GEO_ALERTS_JOB}:${scanId}`,
+    maxAttempts: 3
+  });
 }
 
 /* ───────────────────────────── The job ───────────────────────────── */
@@ -512,8 +545,4 @@ export function geoScheduleHandler(): JobHandler {
     });
     return { done: true };
   };
-}
-
-export function geoJobHandlers(): Record<string, JobHandler> {
-  return { [GEO_SCAN_JOB]: geoScanHandler(), [GEO_SCHEDULE_JOB]: geoScheduleHandler() };
 }

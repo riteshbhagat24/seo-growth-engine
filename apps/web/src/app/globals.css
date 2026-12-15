@@ -68,3 +68,24 @@ body {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* Printing (AI visibility report): A4, white page, no shadows, colours kept for bars and badges. */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  html,
+  body {
+    background: #fff !important;
+  }
+  * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+    box-shadow: none !important;
+  }
+  .print-avoid-break {
+    break-inside: avoid;
+  }
+}
+

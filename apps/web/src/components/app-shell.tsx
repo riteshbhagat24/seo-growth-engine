@@ -138,7 +138,7 @@ export function AppShell(p: ShellProps) {
   return (
     <div style={p.theme} className="flex min-h-full flex-1">
       {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-border bg-sidebar lg:block">{sidebar}</aside>
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-border bg-sidebar lg:block print:hidden">{sidebar}</aside>
 
       {/* Mobile drawer */}
       {open && (
@@ -154,13 +154,13 @@ export function AppShell(p: ShellProps) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-surface/90 px-4 py-2.5 backdrop-blur lg:hidden">
+        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-surface/90 px-4 py-2.5 backdrop-blur lg:hidden print:hidden">
           <button type="button" onClick={() => setOpen(true)} className="rounded-lg p-1.5 text-muted hover:bg-surface-2" aria-label="Open navigation">
             <Menu className="size-5" />
           </button>
           <span className="truncate text-sm font-medium">{p.workspace.name}</span>
         </header>
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{p.children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8 print:max-w-none print:p-0">{p.children}</main>
       </div>
     </div>
   );

@@ -17,6 +17,8 @@ export interface MentionRow {
   mentioned: boolean;
   rank: number | null;
   sentiment: "positive" | "neutral" | "negative" | null;
+  /** The sentence the score is based on (may be empty). */
+  evidence?: string | null;
 }
 export interface CitationRow {
   response_id: string;
@@ -210,4 +212,30 @@ export function byPrompt(data: ScanData, entities: Entity[]): PromptRow[] {
     const leader = [...summary.entities].sort((a, b) => b.mentions - a.mentions || (a.avgRank ?? 99) - (b.avgRank ?? 99))[0] ?? null;
     return { promptId, brand: brandOf(summary), cells, leader: leader && leader.mentions > 0 ? leader : null };
   });
+}
+
+/**
+ * Both scans cut down to the prompt × engine pairs they share, so a comparison
+ * isn't moved by prompts or engines that were added or switched off in between.
+ */
+export function shared(current: ScanData, previous: ScanData): { current: ScanData; previous: ScanData; partial: boolean } {
+  const pair = (r: ResponseRow) => `${r.prompt_id}|${r.engine}`;
+  const before = new Set(previous.responses.map(pair));
+  const now = new Set(current.responses.map(pair));
+  const c = subset(current, (r) => before.has(pair(r)));
+  const p = subset(previous, (r) => now.has(pair(r)));
+  return { current: c, previous: p, partial: c.responses.length < current.responses.length || p.responses.length < previous.responses.length };
+}
+
+/** Brand visibility per prompt (answers that mention the brand / answers). */
+export function promptVisibility(data: ScanData): Map<string, { n: number; mentions: number }> {
+  const brandHits = new Set(data.mentions.filter((m) => m.entity_key === "brand" && m.mentioned).map((m) => m.response_id));
+  const out = new Map<string, { n: number; mentions: number }>();
+  for (const r of data.responses) {
+    const v = out.get(r.prompt_id) ?? { n: 0, mentions: 0 };
+    v.n++;
+    if (brandHits.has(r.id)) v.mentions++;
+    out.set(r.prompt_id, v);
+  }
+  return out;
 }

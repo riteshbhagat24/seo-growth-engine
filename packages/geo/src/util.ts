@@ -86,6 +86,9 @@ export function seededRandom(seed: string): () => number {
 
 export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 export const ratio = (a: number, b: number): number | null => (b ? a / b : null);
+
+/** Rounds halves away from zero, so a fall of 37.5 points reads 38 like a rise would (Math.round gives −37). */
+export const roundAway = (x: number): number => Math.sign(x) * Math.round(Math.abs(x)) || 0;
 export const mean = (list: number[]): number | null => (list.length ? list.reduce((s, x) => s + x, 0) / list.length : null);
 
 /** "a, b\nc" or ["a", "b"] -> ["a", "b", "c"], trimmed and unique. */
@@ -127,3 +130,7 @@ export function stripTagged(text: string, open: string, close: string): string {
     i = end + close.length;
   }
 }
+
+/** An average rank as the pages show it: #2, #2.5. */
+export const rankLabel = (x: number): string => `#${x.toFixed(1).replace(/\.0$/, "")}`;
+

@@ -30,14 +30,14 @@ export default async function WebsiteLayout({ children, params }: LayoutProps<"/
 
   return (
     <div>
-      <div className="mb-1 text-sm">
+      <div className="mb-1 text-sm print:hidden">
         <Link href={`/w/${slug}/websites`} className="text-muted hover:text-foreground">
           Websites
         </Link>
         <span className="mx-1.5 text-subtle">/</span>
         <span className="text-foreground">{w.domain}</span>
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 print:hidden">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-surface text-base font-semibold text-brand shadow-card" aria-hidden>
           {w.domain.slice(0, 1).toUpperCase()}
         </span>
@@ -54,7 +54,7 @@ export default async function WebsiteLayout({ children, params }: LayoutProps<"/
           </div>
         </div>
       </div>
-      <div className="mt-5 mb-6 border-b border-border">
+      <div className="mt-5 mb-6 border-b border-border print:hidden">
         <TabNav items={tabs} label="Website sections" />
       </div>
       {children}

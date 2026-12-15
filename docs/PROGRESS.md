@@ -379,6 +379,18 @@ New package `@sge/geo` and an **AI visibility** tab on each website: Overview, E
 - **Data:** migrations 0014 (8 tables) and 0015 (forced RLS, tenant isolation, website visibility for client-scoped members). Run them on Neon by hand after merge.
 - **Tests:** 24 in `@sge/geo` (simulated and stubbed live scans, cancel, cap refusal, a 401 key, schedules, cross-workspace isolation); checked in a browser on a local database with a simulated scan.
 
+## GEO phase 2 — Alerts and reports ✅ (2026-12-15)
+
+Two more pages in **AI visibility**: Alerts (with an unread count on the tab) and Reports.
+
+- **Alerts:** every finished scan queues a `geo.alerts` job that compares it with the previous finished scan, on the prompts and engines both scans asked. Six rules, each can be switched off and most have a threshold: visibility drop (5 points), one engine drops (8 points, only with two or more engines), a competitor overtakes you, average position slips (0.5 places), a prompt that mentioned you no longer does (more than five become one alert), and failed answers (1). An alert is critical when the change is at least twice the threshold.
+- Alerts are stored once per scan, rule and subject, so "Check latest scan" (after changing rules) never duplicates. The first check on a website with history also checks up to 11 older scans and files those alerts as read.
+- Alerts show in the app only. Email or Slack delivery is a possible follow-up; production mail is still in log mode.
+- **Reports:** one scan against the previous one, printable to A4 or PDF from the browser: an executive summary written from the numbers, the five headline figures, engine and competitor tables, biggest prompt gains and drops, most-cited sites, and 3–6 next steps picked by fixed rules (citation gaps, prompts that never mention you, negative tone with quotes, a weak engine, a competitor ahead, low rank, then setup tips). Each scan in Scans links to its report.
+- **Small fixes:** point changes round halves away from zero everywhere (a fall from 62.5% to 25% reads 38 points on alerts and pages); prompt, competitor and alert toggles flip back without a reload.
+- **Data:** migration 0016 (`geo_alert_rules`, `geo_alerts`, `geo_scans.alerts_checked_at`, forced RLS and website visibility). Run it on Neon by hand after merge.
+- **Tests:** 43 in `@sge/geo` (each rule and severity, like-for-like comparison, report next steps, the alerts job after a scan, dedupe, saved rules, read state, history backfill, cross-workspace isolation); checked in a browser with a second simulated scan.
+
 ## Seed directory dataset (reviewed for M6, 2026-11-23)
 
 `packages/db/seed/link_sources.csv`: 108 free or freemium listing sites, research-checked on 2026-11-16. Reviewed and loaded by migration 0013, merged with the standalone's curated list (139 global sources): **all manual-only** (none of these destinations has granted automation), all `unverified`, and four UGC communities (Reddit, Hacker News, Quora, GrowthHackers) retired because posting there to obtain links breaks their rules. The table below is the original research summary.

@@ -94,7 +94,7 @@ export default async function CompetitorsPage({ params, searchParams }: PageProp
                   )}
                 </div>
                 {canEdit && (
-                  <ActionForm action={setCompetitorActiveAction.bind(null, slug, websiteId, c.id, !c.active)} compact>
+                  <ActionForm key={String(c.active)} action={setCompetitorActiveAction.bind(null, slug, websiteId, c.id, !c.active)} compact>
                     <SubmitButton variant="ghost" size="sm" pending="…">
                       {c.active ? "Stop tracking" : "Track again"}
                     </SubmitButton>
