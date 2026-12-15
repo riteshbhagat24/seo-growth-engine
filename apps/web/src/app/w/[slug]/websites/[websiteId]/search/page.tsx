@@ -19,6 +19,7 @@ import { ActionForm, SubmitButton } from "@/components/form";
 import { NavSelect } from "@/components/nav-select";
 import { buttonClass, Card, CardHeader, Change, EmptyState, fmtCompact, fmtDate, fmtInt, fmtPct, fmtPos, Kpi, LinkButton, Segmented } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { trackKeywordAction } from "../keywords/actions";
 
@@ -56,6 +57,8 @@ const pagePath = (u: string) => {
 
 export default async function SearchPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/search">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "search");
+  if (locked) return locked;
   const sp = await searchParams;
   const range = parseRange(sp.range);
   const table = parseQueryTable({ sort: sp.qsort, dir: sp.qdir, size: sp.qsize, page: sp.qpage });

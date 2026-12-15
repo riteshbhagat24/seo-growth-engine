@@ -4,11 +4,14 @@ import { submissionDetail } from "@sge/backlinks";
 import { AppError, isUuidLike } from "@sge/core";
 import { Badge, Card, CardHeader, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { fmtWhen, SafeLink, StatusBadge } from "../../ui";
 
 export default async function SubmissionPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/backlinks/submissions/[submissionId]">) {
   const { slug, websiteId, submissionId } = await params;
+  const locked = await lockedSection(slug, "backlinks");
+  if (locked) return locked;
   if (!isUuidLike(submissionId)) notFound();
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const d = await submissionDetail(db(), actor, access, submissionId).catch((e) => {

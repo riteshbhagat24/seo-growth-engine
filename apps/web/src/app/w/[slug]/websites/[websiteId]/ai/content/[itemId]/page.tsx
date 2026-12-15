@@ -5,6 +5,7 @@ import { CONTENT_STATUS_LABELS, CONTENT_TYPE_LABELS, getContentItem } from "@sge
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, Card, CardHeader, cx } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { deleteContentItemAction, updateContentItemAction } from "../../content-actions";
 import { pct, scanDate } from "../../ui";
@@ -14,6 +15,8 @@ const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateStrin
 
 export default async function ContentItemPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/ai/content/[itemId]">) {
   const { slug, websiteId, itemId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   if (!/^[0-9a-f-]{36}$/i.test(itemId)) notFound();
   const item = await getContentItem(db(), actor, access, websiteId, itemId);

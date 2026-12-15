@@ -8,6 +8,7 @@ import { BarList } from "@/components/data-ui";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, fmtCompact, fmtDate, fmtInt, fmtPct, Kpi } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { AccessBadge, Note } from "../technical-ui";
 import { deleteCrawlerLogAction } from "../technical-actions";
@@ -28,6 +29,8 @@ const days = (a: string | null, b: string | null) => (a && b ? (a === b ? fmtDat
 
 export default async function CrawlersPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/crawlers">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const logParam = typeof sp.log === "string" && isUuidLike(sp.log) ? sp.log : null;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);

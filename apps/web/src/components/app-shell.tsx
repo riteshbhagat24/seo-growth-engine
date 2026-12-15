@@ -17,6 +17,7 @@ import {
   House,
   LayoutDashboard,
   Link2,
+  Lock,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -53,6 +54,8 @@ export interface ShellNavItem {
   icon: NavIcon;
   /** Match only the exact path (for "Dashboard"). */
   exact?: boolean;
+  /** The workspace's plan doesn't include it: shown with a lock. */
+  locked?: boolean;
 }
 
 export interface ShellWebsite {
@@ -75,6 +78,8 @@ export interface ShellProps {
   /** The website opened last (cookie), so workspace pages show its menu. */
   lastSiteId: string | null;
   canManageWebsites: boolean;
+  /** The workspace's plan opens only the basic audit: every other website section shows a lock. */
+  paidLocked: boolean;
   /** Unread AI visibility alerts per website id. */
   unread: Record<string, number>;
   /** Saved menu state (cookie): icon-only sidebar, and groups the member closed (null: never set). */
@@ -96,6 +101,8 @@ interface Leaf {
   badge?: "alerts";
   /** Only for members who can manage websites. */
   manage?: boolean;
+  /** Open on every plan (the rest of the website menu needs a paid plan). */
+  free?: boolean;
 }
 
 interface Group {
@@ -105,7 +112,7 @@ interface Group {
   items: Leaf[];
 }
 
-const WEBSITE_HOME: Leaf = { path: "", label: "Overview", exact: true };
+const WEBSITE_HOME: Leaf = { path: "", label: "Overview", exact: true, free: true };
 
 const WEBSITE_GROUPS: Group[] = [
   {
@@ -113,7 +120,7 @@ const WEBSITE_GROUPS: Group[] = [
     label: "SEO",
     icon: Search,
     items: [
-      { path: "/audits", label: "Site audit", also: ["/crawls"] },
+      { path: "/audits", label: "Site audit", also: ["/crawls"], free: true },
       { path: "/onpage", label: "On-page" },
       { path: "/keywords", label: "Keywords" }
     ]
@@ -194,7 +201,7 @@ const WEBSITE_GROUPS: Group[] = [
     label: "Settings",
     icon: Settings,
     items: [
-      { path: "/settings", label: "Website", manage: true },
+      { path: "/settings", label: "Website", manage: true, free: true },
       { path: "/ai/settings", label: "AI tracking" }
     ]
   }
@@ -288,6 +295,16 @@ interface ResolvedLeaf {
   label: string;
   active: boolean;
   badge: number;
+  locked?: boolean;
+}
+
+function LockMark({ className = "" }: { className?: string }) {
+  return (
+    <span className={`ml-auto inline-flex shrink-0 text-subtle ${className}`}>
+      <Lock className="size-3.5" aria-hidden />
+      <span className="sr-only"> (paid plan)</span>
+    </span>
+  );
 }
 
 function MenuGroup(props: {
@@ -308,8 +325,10 @@ function MenuGroup(props: {
       <Link key={l.href} href={l.href} onClick={props.onNavigate} aria-current={l.active ? "page" : undefined} className={cls}>
         <span className="truncate">{l.label}</span>
         {l.badge > 0 && <Badge n={l.badge} label={l.badge === 1 ? "unread alert" : "unread alerts"} />}
+        {l.locked && <LockMark />}
       </Link>
     ));
+  const allLocked = props.leaves.every((l) => l.locked);
 
   if (props.collapsed) {
     return (
@@ -339,6 +358,7 @@ function MenuGroup(props: {
         <Icon className={`size-[18px] shrink-0 ${active ? "text-brand" : "text-muted"}`} aria-hidden strokeWidth={1.8} />
         <span className="min-w-0 flex-1 truncate">{props.label}</span>
         {!props.open && badge > 0 && <Badge n={badge} label={badge === 1 ? "unread alert" : "unread alerts"} />}
+        {allLocked && <LockMark className="ml-0" />}
         <ChevronRight className={`size-4 shrink-0 text-subtle transition-transform ${props.open ? "rotate-90" : ""}`} aria-hidden />
       </button>
       {props.open && (
@@ -375,7 +395,8 @@ export function AppShell(p: ShellProps) {
     href: siteBase + leaf.path,
     label: leaf.label,
     active: !!inSite && leafActive(path, siteBase, leaf),
-    badge: leaf.badge === "alerts" && site ? (p.unread[site.id] ?? 0) : 0
+    badge: leaf.badge === "alerts" && site ? (p.unread[site.id] ?? 0) : 0,
+    locked: p.paidLocked && !leaf.free
   });
   const homeActive = !!inSite && leafActive(path, siteBase, WEBSITE_HOME);
   const activeGroup = inSite ? groups.find((g) => g.items.some((i) => leafActive(path, siteBase, i))) : undefined;
@@ -650,7 +671,8 @@ export function AppShell(p: ShellProps) {
                 href: i.href,
                 label: i.label,
                 active: matches(path, i.href, i.exact),
-                badge: 0
+                badge: 0,
+                locked: i.locked
               }))}
               open={!closed.has(WORKSPACE_GROUP)}
               collapsed={c}

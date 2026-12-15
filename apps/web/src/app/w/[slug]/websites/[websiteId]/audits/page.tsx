@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { CalendarClock, Gauge, SearchCheck } from "lucide-react";
-import { can, getAuditSchedule, getWebsite, listAudits, listCwv } from "@sge/core";
+import { can, getAuditSchedule, getWebsite, listAudits, listCwv, salesEmail } from "@sge/core";
 import { ACTIVE_AUDIT, AuditStatus, scoreTone, Sparkline } from "@/components/audit-ui";
 import { CwvTable } from "@/components/cwv-table";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { LiveCrawl } from "@/components/live-crawl";
 import { Card, CardHeader, EmptyState, Field, Input, Kpi, Select } from "@/components/ui";
+import { UpgradeCard } from "@/components/upgrade";
 import { db } from "@/lib/db";
+import { workspacePlan } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { requestCwvAction, setScheduleAction, startAuditAction } from "./actions";
 
@@ -16,10 +18,11 @@ export default async function AuditsPage({ params }: PageProps<"/w/[slug]/websit
   const { slug, websiteId } = await params;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const { website: w } = await getWebsite(db(), actor, access, websiteId);
+  const full = (await workspacePlan(slug)).fullAccess;
   const [audits, schedule, cwv] = await Promise.all([
     listAudits(db(), actor, access, w.id, 20),
     getAuditSchedule(db(), actor, access, w.id),
-    listCwv(db(), actor, access, w.id, 6)
+    full ? listCwv(db(), actor, access, w.id, 6) : []
   ]);
   const canRun = can(access.role, "work.run");
   const manage = can(access.role, "websites.manage");
@@ -106,6 +109,12 @@ export default async function AuditsPage({ params }: PageProps<"/w/[slug]/websit
         </>
       )}
 
+      {!full && (
+        <UpgradeCard title="Automatic audits and Core Web Vitals" email={salesEmail()}>
+          A paid plan re-audits the site every week or month to catch new issues early, and measures loading speed with Google&apos;s Core Web Vitals.
+        </UpgradeCard>
+      )}
+      {full && (
       <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
         <Card>
           <CardHeader icon={<CalendarClock className="size-4" />} title="Automatic audits" description="Re-audit on a schedule to catch new issues early." />
@@ -153,6 +162,7 @@ export default async function AuditsPage({ params }: PageProps<"/w/[slug]/websit
           {latestCwv.length > 0 && <CwvTable rows={latestCwv} />}
         </Card>
       </div>
+      )}
     </div>
   );
 }

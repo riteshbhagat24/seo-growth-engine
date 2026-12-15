@@ -1,6 +1,6 @@
 import { and, eq, sql, schema, type Db, type Tx } from "@sge/db";
 import type { LimitKey, Organization, PlanLimits } from "@sge/db/schema";
-import { inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
+import { inWorkspace, requireAction, type Actor, type Member, type WorkspaceAccess } from "./context";
 import { AppError } from "./errors";
 
 const { plans, subscriptions, websites, clients, memberships, invitations } = schema;
@@ -24,6 +24,22 @@ export const LIMIT_LABEL: Record<LimitKey, string> = {
 const STOCK: LimitKey[] = ["websites", "clients", "members", "keywords", "backlinks_monitored"];
 export const METERED: LimitKey[] = ["pages_crawled_month", "reports_month", "psi_runs_month", "backlink_submissions_month"];
 
+/**
+ * Plan feature (plans.features) that opens every section. A plan without it, which is what the free defaults are,
+ * gives a first website and a basic audit: the health score and which problems were found, not the pages they are
+ * on. The paid services check it themselves (`inPaidWorkspace`); the UI only decides what to offer.
+ */
+export const FULL_ACCESS = "full_access";
+
+/** Where a workspace asks for a paid plan. There is no self-serve billing: sales switches the plan. */
+export function salesEmail(): string {
+  const v = process.env.SALES_EMAIL?.trim() ?? "";
+  // It ends up in a mailto: link, so only a plain address is accepted.
+  return /^[^\s@<>"'?&]+@[^\s@<>"'?&]+\.[^\s@<>"'?&]+$/.test(v) ? v : "hello@futureadymedia.com";
+}
+
+export const upgradeMessage = () => `This is part of a paid plan. Contact sales at ${salesEmail()} to subscribe.`;
+
 export async function defaultPlanFor(tx: Tx, type: Organization["type"]): Promise<string> {
   const [p] = await tx
     .select({ id: plans.id })
@@ -39,6 +55,8 @@ export interface PlanState {
   planName: string;
   status: string;
   limits: PlanLimits;
+  /** The plan opens the paid sections (see FULL_ACCESS). */
+  fullAccess: boolean;
 }
 
 /** Plan limits with per-workspace overrides applied. Requires tenant context. */
@@ -53,8 +71,37 @@ export async function planState(tx: Tx, organizationId: string): Promise<PlanSta
     planId: row.plan.id,
     planName: row.plan.name,
     status: row.sub.status,
-    limits: { ...row.plan.limits, ...row.sub.overrides }
+    limits: { ...row.plan.limits, ...row.sub.overrides },
+    // A cancelled subscription keeps its plan row but no longer opens the paid sections.
+    fullAccess: row.plan.features?.[FULL_ACCESS] === true && row.sub.status !== "canceled"
   };
+}
+
+/** Throws `upgrade_required` unless the workspace's plan opens the paid sections. Requires tenant context. */
+export async function requireFullAccess(tx: Tx, organizationId: string): Promise<void> {
+  if (!(await planState(tx, organizationId)).fullAccess) throw new AppError("upgrade_required", upgradeMessage());
+}
+
+/** `inWorkspace` for a paid section: refuses before anything else when the plan doesn't include it. */
+export function inPaidWorkspace<T>(db: Db, actor: Actor, access: WorkspaceAccess, fn: (tx: Tx, member: Member) => Promise<T>): Promise<T> {
+  return inWorkspace(db, actor, access, async (tx, member) => {
+    await requireFullAccess(tx, access.workspace.id);
+    return fn(tx, member);
+  });
+}
+
+export interface PlanAccess {
+  planId: string;
+  planName: string;
+  fullAccess: boolean;
+}
+
+/** What the workspace's plan opens, for the UI. Any member may know; the services enforce it themselves. */
+export async function planAccess(db: Db, actor: Actor, access: WorkspaceAccess): Promise<PlanAccess> {
+  return inWorkspace(db, actor, access, async (tx) => {
+    const { planId, planName, fullAccess } = await planState(tx, access.workspace.id);
+    return { planId, planName, fullAccess };
+  });
 }
 
 /** Counts across the whole workspace, regardless of the actor's client scope. */
@@ -118,7 +165,7 @@ export async function assertWithinLimit(tx: Tx, organizationId: string, key: Lim
   if (used + adding > limit)
     throw new AppError(
       "limit_reached",
-      `Your ${planName} plan allows ${limit} ${LIMIT_LABEL[key].toLowerCase()}. Remove one or upgrade to add more.`
+      `Your ${planName} plan allows ${limit} ${LIMIT_LABEL[key].toLowerCase()}. Remove one, or contact sales at ${salesEmail()} to add more.`
     );
 }
 

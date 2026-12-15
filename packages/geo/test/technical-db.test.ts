@@ -255,3 +255,18 @@ describe("AI traffic", () => {
     expect((await aiTrafficReport(db, other.actor, other.access, other.websiteId)).hasData).toBe(false);
   });
 });
+
+/* ─────────────────────────────── Paid plan ──────────────────────────────── */
+
+describe("AI visibility is a paid section", () => {
+  it("refuses a workspace on a free plan, in the service itself", async () => {
+    const free = await makeWorkspace("Tech Free");
+    await asOwner(free.orgId, `update subscriptions set plan_id = 'agency_free' where organization_id = $1`, [free.orgId]);
+    expect(await code(aiReadinessReport(db, free.actor, free.access, free.websiteId))).toBe("upgrade_required");
+    expect(await code(crawlerReport(db, free.actor, free.access, free.websiteId))).toBe("upgrade_required");
+    expect(await code(saveCrawlerUpload(db, free.actor, free.access, free.websiteId, { name: "x", summary: summarizeLog(sampleLog("2026-12-14", 3, 120)) }))).toBe("upgrade_required");
+    // The same workspace on a paid plan is let in.
+    await asOwner(free.orgId, `update subscriptions set plan_id = 'agency' where organization_id = $1`, [free.orgId]);
+    expect(await code(crawlerReport(db, free.actor, free.access, free.websiteId))).toBe("ok");
+  });
+});

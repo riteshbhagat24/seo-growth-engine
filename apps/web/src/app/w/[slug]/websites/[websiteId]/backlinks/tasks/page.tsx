@@ -5,6 +5,7 @@ import { can } from "@sge/core";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, Card, CardHeader, EmptyState, Field, Input, Select } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { resolveTaskAction } from "../actions";
 import { fmtWhen } from "../ui";
@@ -31,6 +32,8 @@ const optionsFor = (t: { task_type: string; submission_status: string | null }) 
 
 export default async function TasksPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/backlinks/tasks">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "backlinks");
+  if (locked) return locked;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const tasks = await listBacklinkTasks(db(), actor, access, websiteId);
   const canRun = can(access.role, "work.run");

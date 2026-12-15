@@ -141,6 +141,13 @@
       "when": 1797328628178,
       "tag": "0019_website_icons",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797335710543,
+      "tag": "0020_plan_full_access",
+      "breakpoints": true
     }
   ]
 }

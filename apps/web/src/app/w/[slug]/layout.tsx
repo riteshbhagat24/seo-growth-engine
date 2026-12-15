@@ -6,6 +6,7 @@ import { unreadAlertCounts } from "@sge/geo";
 import { AppShell, type ShellNavItem } from "@/components/app-shell";
 import { SignOutButton } from "@/components/sign-out-button";
 import { db } from "@/lib/db";
+import { workspacePlan } from "@/lib/plan";
 import { currentActor, requireUser, requireWorkspace } from "@/lib/session";
 
 /** Saved menu state: "1|seo|ai" = icon-only sidebar with the SEO and AI groups closed. */
@@ -20,12 +21,13 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps<
   const user = await requireUser(`/w/${slug}`);
   const access = await requireWorkspace(slug);
   const actor = await currentActor();
+  const plan = await workspacePlan(slug);
   const [workspaces, product, sites, unread, jar] = await Promise.all([
     listMyWorkspaces(db(), user.id),
     getProductSettings(db()),
     listWebsites(db(), actor, access),
     // The alert badge is a nicety: never let it break the page.
-    unreadAlertCounts(db(), actor, access).catch(() => ({})),
+    plan.fullAccess ? unreadAlertCounts(db(), actor, access).catch(() => ({})) : {},
     cookies()
   ]);
   const ws = access.workspace;
@@ -42,7 +44,7 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps<
   const settings: (ShellNavItem & { show: boolean })[] = [
     { href: `${base}/settings`, label: "General", icon: "settings", exact: true, show: can(r, "workspace.update") || can(r, "branding.manage") },
     { href: `${base}/settings/members`, label: "Members", icon: "members", show: can(r, "members.view") },
-    { href: `${base}/settings/integrations`, label: "Integrations", icon: "integrations", show: can(r, "integrations.manage") },
+    { href: `${base}/settings/integrations`, label: "Integrations", icon: "integrations", locked: !plan.fullAccess, show: can(r, "integrations.manage") },
     { href: `${base}/settings/jobs`, label: "Background jobs", icon: "jobs", show: can(r, "work.run") },
     { href: `${base}/settings/usage`, label: "Plan & usage", icon: "usage", show: can(r, "plan.view") },
     { href: `${base}/settings/audit`, label: "Audit log", icon: "audit", show: can(r, "audit.view") }
@@ -60,6 +62,7 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps<
       settings={visible(settings)}
       websites={sites.map(({ website: w, clientName }) => ({ id: w.id, name: w.displayName ?? w.domain, domain: w.domain, client: clientName }))}
       canManageWebsites={can(r, "websites.manage")}
+      paidLocked={!plan.fullAccess}
       unread={unread}
       nav={readNavCookie(jar.get("sge_nav")?.value)}
       lastSiteId={lastSite && /^[0-9a-f-]{36}$/i.test(lastSite) ? lastSite : null}

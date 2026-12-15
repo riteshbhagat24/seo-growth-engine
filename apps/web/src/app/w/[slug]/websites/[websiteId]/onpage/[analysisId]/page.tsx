@@ -5,6 +5,7 @@ import type { OnPageCheck } from "@sge/seo-rules";
 import { ScoreRing, Stat } from "@/components/audit-ui";
 import { Card, LinkButton, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 
 const ICON: Record<OnPageCheck["status"], { mark: string; cls: string; label: string }> = {
@@ -17,6 +18,8 @@ const GROUPS: OnPageCheck["group"][] = ["Keyword", "Content", "Meta", "Links", "
 
 export default async function OnPageResultPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/onpage/[analysisId]">) {
   const { slug, websiteId, analysisId } = await params;
+  const locked = await lockedSection(slug, "onpage");
+  if (locked) return locked;
   if (!isUuidLike(websiteId) || !isUuidLike(analysisId)) notFound();
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const a = await getOnpage(db(), actor, access, analysisId).catch((e) => {

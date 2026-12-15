@@ -4,12 +4,15 @@ import { TimeSeriesChart } from "@/components/charts";
 import { BarList } from "@/components/data-ui";
 import { Card, CardHeader, Change, EmptyState, fmtCompact, fmtDate, fmtPct, Kpi, LinkButton, Segmented } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 
 const RANGES = { "7d": "7 days", "28d": "28 days", "3m": "90 days" } as const;
 
 export default async function TrafficPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/traffic">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "traffic");
+  if (locked) return locked;
   const sp = await searchParams;
   const range = parseRange(typeof sp.range === "string" && sp.range in RANGES ? sp.range : "28d");
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);

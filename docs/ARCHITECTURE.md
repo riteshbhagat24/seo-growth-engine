@@ -90,6 +90,7 @@ docs/
 4. Postgres RLS policies filter every row by `organization_id = current_setting('app.org_id')::uuid`, and for the Client, Specialist and assigned-only roles additionally by client scope.
 5. Service functions in `packages/core` also call `can(ctx, permission, resource)` **before** acting, so authorisation is checked twice: in the application and in the database.
 6. The worker uses the same `withTenant` with the job's `organization_id`, taken from the job payload and re-checked against the database.
+7. Sections a plan doesn't include are refused in the same place: services for paid sections run through `inPaidWorkspace()`, which reads the workspace's plan inside the tenant transaction and throws `upgrade_required` (402) unless the plan has `features.full_access`. Pages check first and show a contact-sales screen, so the refusal is never the first thing a member sees.
 
 The platform admin area uses a separate `platform_admin` database role with BYPASSRLS. It is reachable only for users flagged `is_platform_admin` with 2FA enabled, and every action is audited.
 

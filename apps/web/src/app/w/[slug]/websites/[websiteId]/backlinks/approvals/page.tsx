@@ -4,6 +4,7 @@ import { can } from "@sge/core";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, EmptyState, Input } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { decideApprovalAction } from "../actions";
 import { fmtWhen, SafeLink } from "../ui";
@@ -22,6 +23,8 @@ const SHOWN = ["business_name", "target_url", "anchor_text", "email", "category"
 
 export default async function ApprovalsPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/backlinks/approvals">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "backlinks");
+  if (locked) return locked;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const rows = await listApprovals(db(), actor, access, websiteId);
   const canApprove = can(access.role, "work.approve");

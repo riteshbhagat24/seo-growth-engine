@@ -1,8 +1,8 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
-import { can, defaultGoogleDeps, googleAuthStart, resolveWorkspace } from "@sge/core";
+import { can, defaultGoogleDeps, googleAuthStart, planAccess, resolveWorkspace } from "@sge/core";
 import { serverEnv } from "@sge/config";
 import { db } from "@/lib/db";
-import { getSession, safeNext } from "@/lib/session";
+import { currentActor, getSession, safeNext } from "@/lib/session";
 import { OAUTH_COOKIE, sign } from "@/lib/signed";
 
 /** Starts "Connect Google" for a workspace: PKCE + state kept in a signed, httpOnly, 10-minute cookie. */
@@ -16,6 +16,8 @@ export async function GET(req: NextRequest) {
   const access = await resolveWorkspace(db(), session.user.id, slug);
   if (!access) return new Response("Not found", { status: 404 });
   if (!can(access.role, "integrations.manage")) return back("google=forbidden");
+  // Google data is a paid section: stop before Google's consent screen (the Integrations page explains).
+  if (!(await planAccess(db(), await currentActor(), access)).fullAccess) return back("google=upgrade");
   const cfg = defaultGoogleDeps.config();
   if (!cfg) return back("google=not_configured");
 

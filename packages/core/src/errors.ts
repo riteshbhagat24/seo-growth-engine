@@ -9,6 +9,7 @@ export type ErrorCode =
   | "email_mismatch"
   | "last_owner"
   | "limit_reached"
+  | "upgrade_required"
   | "verification_failed"
   | "rate_limited";
 
@@ -23,6 +24,7 @@ const STATUS: Record<ErrorCode, number> = {
   email_mismatch: 403,
   last_owner: 409,
   limit_reached: 403,
+  upgrade_required: 402,
   verification_failed: 422,
   rate_limited: 429
 };

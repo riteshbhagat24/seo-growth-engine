@@ -9,12 +9,15 @@ import {
   isAppError,
   listClients,
   listGoogleProperties,
+  salesEmail,
   verificationInstructions,
   type PropertyChoices
 } from "@sge/core";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, Field, fmtDate, Input, LinkButton, Select } from "@/components/ui";
+import { SalesLink } from "@/components/upgrade";
 import { db } from "@/lib/db";
+import { workspacePlan } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { deleteWebsiteAction, updateWebsiteAction, verifyWebsiteAction } from "../../actions";
 import { setPropertiesAction, syncNowAction } from "./actions";
@@ -40,7 +43,8 @@ export default async function WebsiteSettings({ params }: PageProps<"/w/[slug]/w
   ]);
   let choices: PropertyChoices | null = null;
   let choicesError: string | null = null;
-  if (google.connected) {
+  const full = (await workspacePlan(slug)).fullAccess;
+  if (full && google.connected) {
     try {
       choices = await listGoogleProperties(db(), actor, access, w.id);
     } catch (e) {
@@ -145,7 +149,7 @@ export default async function WebsiteSettings({ params }: PageProps<"/w/[slug]/w
           title="Google data"
           description="Link this website to Search Console (clicks, impressions, queries, positions) and Google Analytics 4 (sessions, sources, key events). Read-only; free."
           actions={
-            google.connected && linked && (linked.gscProperty || linked.ga4Property) ? (
+            full && google.connected && linked && (linked.gscProperty || linked.ga4Property) ? (
               <ActionForm action={syncNowAction.bind(null, slug, w.id)}>
                 <SubmitButton variant="secondary" pending="Starting…">
                   Sync now
@@ -154,7 +158,11 @@ export default async function WebsiteSettings({ params }: PageProps<"/w/[slug]/w
             ) : null
           }
         />
-        {!google.configured ? (
+        {!full ? (
+          <Alert>
+            Google data is part of a paid plan. To subscribe, contact sales at <SalesLink email={salesEmail()} />.
+          </Alert>
+        ) : !google.configured ? (
           <Alert>Google isn&apos;t set up on this platform yet. The platform administrator needs to add a Google OAuth client.</Alert>
         ) : !google.connected ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border-strong bg-surface-2 p-4 text-sm">

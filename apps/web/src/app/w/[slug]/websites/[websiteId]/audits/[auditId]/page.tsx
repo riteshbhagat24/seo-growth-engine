@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AppError, can, getAudit, isUuidLike } from "@sge/core";
+import { AppError, can, getAudit, isUuidLike, salesEmail } from "@sge/core";
 import { CATEGORY_LABEL, RULES, type AiReadiness, type Category } from "@sge/seo-rules";
 import { ACTIVE_AUDIT, AuditStatus, Delta, ScoreRing, SeverityBadge, Stat } from "@/components/audit-ui";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { LiveCrawl } from "@/components/live-crawl";
 import { Alert, Card, LinkButton, PageHeader } from "@/components/ui";
+import { UpgradeCard } from "@/components/upgrade";
 import { db } from "@/lib/db";
+import { workspacePlan } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { cancelAuditAction } from "../actions";
 
@@ -30,6 +32,8 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/w/
   });
   const { audit: a, crawl, rules, previous, diff } = d;
   if (a.websiteId !== websiteId) notFound();
+  // Without full access this is the basic audit: scores and which issues were found, not the pages behind them.
+  const full = (await workspacePlan(slug)).fullAccess;
 
   const active = ACTIVE_AUDIT.includes(a.status);
   const base = `/w/${slug}/websites/${websiteId}/audits/${auditId}`;
@@ -129,6 +133,7 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/w/
                   {fixed.length > 0 && ` ${fixed.length} issue type${fixed.length === 1 ? "" : "s"} fully fixed.`}
                 </p>
               )}
+              {full && (
               <div className="mt-5 flex flex-wrap gap-2">
                 <a href={`/api/w/${slug}/audits/${auditId}/csv`} className="inline-flex h-10 items-center rounded-lg border border-border bg-surface px-4 text-sm font-medium hover:bg-surface-2">
                   Download issues (CSV)
@@ -137,6 +142,7 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/w/
                   View crawled pages
                 </LinkButton>
               </div>
+              )}
             </Card>
 
             <Card>
@@ -158,9 +164,11 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/w/
                       </p>
                     )}
                   </div>
-                  <LinkButton variant="secondary" href={`/w/${slug}/websites/${websiteId}/ai/readiness?audit=${auditId}`}>
-                    See AI readiness
-                  </LinkButton>
+                  {full && (
+                    <LinkButton variant="secondary" href={`/w/${slug}/websites/${websiteId}/ai/readiness?audit=${auditId}`}>
+                      See AI readiness
+                    </LinkButton>
+                  )}
                 </div>
               ) : (
                 <p className="text-sm text-muted">
@@ -219,9 +227,13 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/w/
                             <td className="px-6 py-3">
                               <div className="flex items-center gap-3">
                                 <SeverityBadge severity={r.severity} />
-                                <Link href={`${base}/issues/${r.rule}`} className="font-medium text-foreground hover:text-brand hover:underline">
-                                  {rule?.title ?? r.rule}
-                                </Link>
+                                {full ? (
+                                  <Link href={`${base}/issues/${r.rule}`} className="font-medium text-foreground hover:text-brand hover:underline">
+                                    {rule?.title ?? r.rule}
+                                  </Link>
+                                ) : (
+                                  <span className="font-medium text-foreground">{rule?.title ?? r.rule}</span>
+                                )}
                               </div>
                             </td>
                             <td className="px-6 py-3 text-muted">{rule ? CATEGORY_LABEL[rule.category] : ""}</td>
@@ -242,6 +254,13 @@ export default async function AuditPage({ params, searchParams }: PageProps<"/w/
                 </div>
               )}
             </Card>
+
+            {!full && rules.length > 0 && (
+              <UpgradeCard title="See the pages behind each issue" email={salesEmail()}>
+                A paid plan shows the exact pages affected by every issue, why each one matters and how to fix it, with a spreadsheet export, automatic
+                re-audits and Core Web Vitals.
+              </UpgradeCard>
+            )}
 
             {fixed.length > 0 && (
               <Card>

@@ -5,6 +5,7 @@ import { cancelJob, type JobHandler } from "@sge/jobs";
 import { aiReadiness, compareIssues, RULES, runAudit, SEVERITY_RANK, type AuditPage, type ExternalCheck, type RuleDiff, type Severity } from "@sge/seo-rules";
 import { audit as auditLog } from "./audit";
 import { assertId, inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
+import { inPaidWorkspace } from "./plans";
 import { cancelCrawl, createCrawl } from "./crawls";
 import { AppError } from "./errors";
 
@@ -131,7 +132,7 @@ export async function getAuditIssues(
 ): Promise<AuditIssue[]> {
   assertId(auditId, "Audit");
   if (!RULES[rule]) throw new AppError("invalid_input", "Unknown issue type");
-  return inWorkspace(db, actor, access, (tx) =>
+  return inPaidWorkspace(db, actor, access, (tx) =>
     tx
       .select()
       .from(auditIssues)
@@ -152,7 +153,7 @@ const csvCell = (v: unknown) => {
 /** All issues of an audit as CSV (severity, category, issue, URL, details). */
 export async function auditIssuesCsv(db: Db, actor: Actor, access: WorkspaceAccess, auditId: string): Promise<string> {
   assertId(auditId, "Audit");
-  const rows = await inWorkspace(db, actor, access, async (tx) => {
+  const rows = await inPaidWorkspace(db, actor, access, async (tx) => {
     const [a] = await tx.select({ id: audits.id }).from(audits).where(eq(audits.id, auditId));
     if (!a) throw new AppError("not_found", "Audit not found");
     return tx.select().from(auditIssues).where(eq(auditIssues.auditId, auditId)).limit(100_000);
@@ -187,7 +188,7 @@ export async function getAuditSchedule(db: Db, actor: Actor, access: WorkspaceAc
 export async function setAuditSchedule(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, frequency: ScheduleFrequency): Promise<void> {
   assertId(websiteId, "Website");
   if (!["off", "weekly", "monthly"].includes(frequency)) throw new AppError("invalid_input", "Choose weekly, monthly or off");
-  await inWorkspace(db, actor, access, async (tx, { role }) => {
+  await inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "websites.manage");
     const [w] = await tx.select({ id: websites.id }).from(websites).where(eq(websites.id, websiteId));
     if (!w) throw new AppError("not_found", "Website not found");

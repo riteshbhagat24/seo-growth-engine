@@ -15,6 +15,7 @@ import {
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, buttonClass, Card, CardHeader, cx, EmptyState, Segmented, Select } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { addSuggestionAction, createContentItemAction, setContentStatusAction } from "../content-actions";
 import { NoScanYet, ReportHeader, scanDate } from "../ui";
@@ -30,6 +31,8 @@ const dayOf = (i: ContentItem) => i.due_date ?? i.published_on;
 
 export default async function ContentPlanPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/content">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const view = one(sp.view) === "board" ? "board" : "calendar";
   const today = new Date().toISOString().slice(0, 10);

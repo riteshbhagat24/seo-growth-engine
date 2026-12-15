@@ -1,6 +1,7 @@
 import { and, eq, schema, type Db, type Tx } from "@sge/db";
 import { audit } from "./audit";
 import { inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
+import { inPaidWorkspace } from "./plans";
 import { AppError } from "./errors";
 import { decryptSecret, encryptSecret, keyHint } from "./secrets";
 
@@ -47,7 +48,7 @@ export async function setApiKey(db: Db, actor: Actor, access: WorkspaceAccess, p
   const key = rawKey.trim();
   const spec = KEY_PROVIDERS[provider];
   if (!spec?.format.test(key)) throw new AppError("invalid_input", `That doesn't look like ${/^[aeiou]/i.test(spec?.label ?? "") ? "an" : "a"} ${spec?.label ?? "API key"}`);
-  await inWorkspace(db, actor, access, async (tx, { role }) => {
+  await inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "integrations.manage");
     const values = {
       credentialsEnc: encryptSecret(key, aadFor(access.workspace.id, provider)),

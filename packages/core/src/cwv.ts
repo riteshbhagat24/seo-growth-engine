@@ -7,7 +7,7 @@ import { audit } from "./audit";
 import { assertId, inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
 import { AppError } from "./errors";
 import { recordIntegrationError, workspaceApiKey } from "./integrations";
-import { consumeUsage } from "./plans";
+import { consumeUsage, inPaidWorkspace } from "./plans";
 
 const { cwvResults, websites } = schema;
 
@@ -25,7 +25,7 @@ export function urlOnWebsite(input: string, w: { url: string; domain: string }):
 /** Queues a mobile + desktop measurement (2 PageSpeed runs against the plan). */
 export async function requestCwv(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, pageInput = "/"): Promise<CwvResult[]> {
   assertId(websiteId, "Website");
-  return inWorkspace(db, actor, access, async (tx, { role }) => {
+  return inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "work.run");
     const [w] = await tx.select().from(websites).where(eq(websites.id, websiteId));
     if (!w) throw new AppError("not_found", "Website not found");
@@ -68,7 +68,7 @@ export async function requestCwv(db: Db, actor: Actor, access: WorkspaceAccess, 
 
 export async function listCwv(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, limit = 10): Promise<CwvResult[]> {
   assertId(websiteId, "Website");
-  return inWorkspace(db, actor, access, (tx) =>
+  return inPaidWorkspace(db, actor, access, (tx) =>
     tx.select().from(cwvResults).where(eq(cwvResults.websiteId, websiteId)).orderBy(desc(cwvResults.createdAt)).limit(Math.min(limit, 50))
   );
 }

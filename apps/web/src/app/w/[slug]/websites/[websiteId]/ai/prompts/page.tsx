@@ -4,12 +4,15 @@ import { byPrompt, enginesIn, geoScanReport, listPrompts, MAX_PROMPTS, PROMPT_ST
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, Card, CardHeader, Field, Select, Textarea } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { addPromptsAction, setPromptActiveAction } from "../actions";
 import { EngineName, ReportHeader, ScanPicker, SimulatedBadge, STAGE_LABELS } from "../ui";
 
 export default async function PromptsPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/prompts">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const scanParam = (await searchParams).scan;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const [prompts, report] = await Promise.all([

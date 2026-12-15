@@ -31,15 +31,18 @@ let agencyPath = "";
 let agencySiteUrl = "";
 let clientSiteUrl = "";
 
-test("personal workspace: add a website and see verification instructions", async ({ browser }) => {
+test("personal workspace: the first website is audited straight away, with verification instructions", async ({ browser }) => {
   soloPage = await signUp(browser, solo);
   const base = new URL(soloPage.url()).pathname;
-  await soloPage.getByRole("link", { name: "Add your first website" }).click();
+  // A new workspace opens by asking for its first website; adding it starts the audit.
+  await expect(soloPage.getByRole("heading", { name: "Add your first website" })).toBeVisible();
   await soloPage.getByLabel("Website address").fill(`https://www.solo-${stamp}.com/some/page`);
-  await soloPage.getByRole("button", { name: "Add website" }).click();
-  await expect(soloPage).toHaveURL(new RegExp(`${base}/websites/[0-9a-f-]{36}$`));
-  await expect(soloPage.getByRole("heading", { name: `solo-${stamp}.com` })).toBeVisible();
+  await soloPage.getByRole("button", { name: "Add website and run audit" }).click();
+  await expect(soloPage).toHaveURL(new RegExp(`${base}/websites/[0-9a-f-]{36}/audits/[0-9a-f-]{36}$`));
+  await expect(soloPage.getByRole("heading", { name: `solo-${stamp}.com`, exact: true })).toBeVisible();
   await expect(soloPage.getByText("Not verified").first()).toBeVisible();
+
+  await soloPage.goto(new URL(soloPage.url()).pathname.split("/audits/")[0]!);
   await expect(soloPage.getByText("Set up this website")).toBeVisible();
   await soloPage.getByRole("link", { name: "Verify", exact: true }).click();
   await expect(soloPage).toHaveURL(/\/settings#verification$/);
@@ -59,7 +62,7 @@ test("the Free plan allows one website", async () => {
   await soloPage.goto(`${base}/websites`);
   await soloPage.getByLabel("Website address").fill(`second-${stamp}.com`);
   await soloPage.getByRole("button", { name: "Add website" }).click();
-  await expect(soloPage.getByText(/Free plan allows 1 websites/)).toBeVisible();
+  await expect(soloPage.getByText(/Free plan allows 1 websites\. Remove one, or contact sales at \S+@\S+ to add more/)).toBeVisible();
   await soloPage.goto(`${base}/settings/usage`);
   await expect(soloPage.getByText("Free", { exact: true })).toBeVisible();
   await expect(soloPage.getByRole("listitem").filter({ hasText: "Websites" })).toContainText("1 / 1");
@@ -83,8 +86,9 @@ test("agency: create a client and add a website for it", async ({ browser }) => 
   await ownerPage.getByLabel("Website address").fill(`acme-${stamp}.com`);
   await ownerPage.getByRole("button", { name: "Add website" }).click();
   await expect(ownerPage.getByText("· Acme Retail")).toBeVisible();
-  await expect(ownerPage).toHaveURL(/\/websites\/[0-9a-f-]{36}$/);
-  clientSiteUrl = new URL(ownerPage.url()).pathname;
+  // The workspace's first website: its audit starts, wherever it was added from.
+  await expect(ownerPage).toHaveURL(/\/websites\/[0-9a-f-]{36}\/audits\/[0-9a-f-]{36}$/);
+  clientSiteUrl = new URL(ownerPage.url()).pathname.split("/audits/")[0]!;
 
   await ownerPage.goto(`${agencyPath}/websites`);
   await ownerPage.getByLabel("Website address").fill(`agency-${stamp}.com`);

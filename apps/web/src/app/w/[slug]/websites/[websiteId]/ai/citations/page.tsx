@@ -1,11 +1,14 @@
 import { ENGINES, enginesIn, geoScanReport, isEngineId, subset, topDomains } from "@sge/geo";
 import { Badge, Card, CardHeader, Segmented } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { NoScanYet, pct, ReportHeader, ScanPicker, SimulatedBadge } from "../ui";
 
 export default async function CitationsPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/citations">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const report = await geoScanReport(db(), actor, access, websiteId, typeof sp.scan === "string" ? sp.scan : null);

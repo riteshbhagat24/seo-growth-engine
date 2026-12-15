@@ -6,6 +6,7 @@ import { Step } from "@/components/data-ui";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, Kpi, LinkButton } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { startScanAction } from "./actions";
 import { EngineName, isoDay, Meter, NoScanYet, pct, PointsChange, rank, RankChange, ReportHeader, ScanPicker, scanDate, SimulatedBadge } from "./ui";
@@ -14,6 +15,8 @@ export const maxDuration = 60;
 
 export default async function AiOverviewPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const scanParam = (await searchParams).scan;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const [home, report, history] = await Promise.all([

@@ -4,6 +4,7 @@ import { can, getWebsite, INTENTS, keywordSuggestions, listKeywords, usageSummar
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, Card, CardHeader, EmptyState, Field, fmtDate, fmtInt, fmtPct, fmtPos, Input, Select, Textarea } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { addKeywordsAction, deleteKeywordsAction, importKeywordsAction, trackKeywordAction } from "./actions";
 
@@ -37,6 +38,8 @@ const path = (u: string) => {
 
 export default async function KeywordsPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/keywords">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "keywords");
+  if (locked) return locked;
   const sp = await searchParams;
   const group = typeof sp.group === "string" && sp.group ? sp.group : null;
   const q = typeof sp.q === "string" && sp.q.trim() ? sp.q.trim().slice(0, 100) : null;

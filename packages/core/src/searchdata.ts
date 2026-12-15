@@ -3,6 +3,7 @@ import type { WebsiteGoogle } from "@sge/db/schema";
 import { enqueue, type JobHandler } from "@sge/jobs";
 import { audit } from "./audit";
 import { assertId, inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
+import { inPaidWorkspace } from "./plans";
 import { AppError } from "./errors";
 import {
   defaultGoogleDeps,
@@ -54,7 +55,7 @@ export async function listGoogleProperties(
   deps: GoogleDeps = defaultGoogleDeps
 ): Promise<PropertyChoices> {
   assertId(websiteId, "Website");
-  const w = await inWorkspace(db, actor, access, async (tx, { role }) => {
+  const w = await inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "websites.manage");
     const [row] = await tx.select().from(websites).where(eq(websites.id, websiteId));
     if (!row) throw new AppError("not_found", "Website not found");
@@ -101,7 +102,7 @@ export async function setWebsiteProperties(
   const ga4 = input.ga4 ? choices.ga4.find((p) => p.property === input.ga4) : null;
   if (input.ga4 && !ga4) throw new AppError("invalid_input", "That Analytics property isn't available to the connected Google account");
 
-  return inWorkspace(db, actor, access, async (tx, { role }) => {
+  return inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "websites.manage");
     const [w] = await tx.select().from(websites).where(eq(websites.id, websiteId));
     if (!w) throw new AppError("not_found", "Website not found");
@@ -168,7 +169,7 @@ export async function setWebsiteProperties(
 /** Queues an immediate sync of whatever is linked. */
 export async function syncWebsiteNow(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string): Promise<number> {
   assertId(websiteId, "Website");
-  return inWorkspace(db, actor, access, async (tx, { role }) => {
+  return inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "work.run");
     const [g] = await tx.select().from(websiteGoogle).where(eq(websiteGoogle.websiteId, websiteId));
     if (!g?.gscProperty && !g?.ga4Property) throw new AppError("invalid_input", "Link a Search Console or Analytics property first");
@@ -476,7 +477,7 @@ export async function searchPerformance(
   table: QueryTable = TOP_QUERIES
 ): Promise<SearchPerformance> {
   assertId(websiteId, "Website");
-  return inWorkspace(db, actor, access, async (tx) => {
+  return inPaidWorkspace(db, actor, access, async (tx) => {
     const [last] = (await tx.execute<{ d: string | null }>(sql`select max(date)::text as d from gsc_site_daily where website_id = ${websiteId}`)).rows;
     const days = RANGES[range];
     const end = last?.d ?? isoDate(new Date(Date.now() - 3 * DAY));
@@ -555,7 +556,7 @@ const trafficSql = sql`coalesce(sum(sessions), 0)::int as "sessions", coalesce(s
 
 export async function trafficOverview(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, range: RangeKey = "28d"): Promise<TrafficOverview> {
   assertId(websiteId, "Website");
-  return inWorkspace(db, actor, access, async (tx) => {
+  return inPaidWorkspace(db, actor, access, async (tx) => {
     const [last] = (await tx.execute<{ d: string | null }>(sql`select max(date)::text as d from ga4_daily where website_id = ${websiteId}`)).rows;
     const days = Math.min(RANGES[range], GA4_BACKFILL_DAYS * 6);
     const end = last?.d ?? isoDate(new Date(Date.now() - DAY));

@@ -4,6 +4,7 @@ import { can, getWebsite } from "@sge/core";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, Field, Input, Select, Textarea } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { approveProfileAction, saveProfileAction } from "../actions";
 import { fmtWhen } from "../ui";
@@ -12,6 +13,8 @@ const join = (v: unknown) => (Array.isArray(v) ? v.join("\n") : "");
 
 export default async function ProfilePage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/backlinks/profile">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "backlinks");
+  if (locked) return locked;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const [{ website: w }, p] = await Promise.all([getWebsite(db(), actor, access, websiteId), getBusinessProfile(db(), actor, access, websiteId)]);
   const { industries } = backlinkCatalogue();

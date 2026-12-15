@@ -19,7 +19,7 @@ import { cancelJob, enqueue, type JobHandler } from "@sge/jobs";
 import { audit } from "./audit";
 import { assertId, inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
 import { AppError } from "./errors";
-import { consumeUsage } from "./plans";
+import { consumeUsage, planState } from "./plans";
 
 const { crawls, crawlPages, websites, jobs, audits } = schema;
 
@@ -124,6 +124,8 @@ export interface CrawlDetail {
   crawl: Crawl;
   counts: Record<CrawlPage["status"], number>;
   pages: CrawlPage[];
+  /** The plan doesn't include the page list (progress and counts are always given). */
+  pagesLocked: boolean;
 }
 
 export async function getCrawl(
@@ -144,6 +146,7 @@ export async function getCrawl(
       .groupBy(crawlPages.status);
     const counts = { queued: 0, fetched: 0, error: 0, skipped: 0 };
     for (const g of grouped) counts[g.status] = g.n;
+    if (!(await planState(tx, access.workspace.id)).fullAccess) return { crawl, counts, pages: [], pagesLocked: true };
     const pages = await tx
       .select()
       .from(crawlPages)
@@ -151,7 +154,7 @@ export async function getCrawl(
       .orderBy(asc(crawlPages.depth), asc(crawlPages.createdAt))
       .limit(Math.min(opts.limit ?? 100, 500))
       .offset(Math.max(0, opts.offset ?? 0));
-    return { crawl, counts, pages };
+    return { crawl, counts, pages, pagesLocked: false };
   });
 }
 

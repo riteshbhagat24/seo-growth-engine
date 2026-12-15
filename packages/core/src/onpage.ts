@@ -5,7 +5,7 @@ import { analyzeOnPage, type OnPageResult } from "@sge/seo-rules";
 import { assertId, inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
 import { urlOnWebsite } from "./cwv";
 import { AppError } from "./errors";
-import { consumeUsage } from "./plans";
+import { consumeUsage, inPaidWorkspace } from "./plans";
 
 const { onpageAnalyses, websites, audits, crawlPages } = schema;
 
@@ -34,7 +34,7 @@ export async function analyzePage(
   if (keyword.length < 2 || keyword.length > 80) throw new AppError("invalid_input", "Enter a target keyword (2–80 characters)");
 
   // 1) Authorise, resolve the URL, meter usage, look up inlinks from the latest audit.
-  const { url, inlinks } = await inWorkspace(db, actor, access, async (tx, { role }) => {
+  const { url, inlinks } = await inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "work.run");
     const [w] = await tx.select().from(websites).where(eq(websites.id, input.websiteId));
     if (!w) throw new AppError("not_found", "Website not found");
@@ -109,14 +109,14 @@ export async function analyzePage(
 
 export async function listOnpage(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, limit = 20): Promise<OnpageAnalysis[]> {
   assertId(websiteId, "Website");
-  return inWorkspace(db, actor, access, (tx) =>
+  return inPaidWorkspace(db, actor, access, (tx) =>
     tx.select().from(onpageAnalyses).where(eq(onpageAnalyses.websiteId, websiteId)).orderBy(desc(onpageAnalyses.createdAt)).limit(Math.min(limit, 100))
   );
 }
 
 export async function getOnpage(db: Db, actor: Actor, access: WorkspaceAccess, analysisId: string): Promise<OnpageAnalysis & { result: OnPageStored }> {
   assertId(analysisId, "Analysis");
-  return inWorkspace(db, actor, access, async (tx) => {
+  return inPaidWorkspace(db, actor, access, async (tx) => {
     const [row] = await tx.select().from(onpageAnalyses).where(eq(onpageAnalyses.id, analysisId));
     if (!row) throw new AppError("not_found", "Analysis not found");
     return row as OnpageAnalysis & { result: OnPageStored };
