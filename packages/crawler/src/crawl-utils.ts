@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
 import { load } from "cheerio";
 import robotsParser from "robots-parser";
-
-/** Product token matched against robots.txt User-agent lines. */
-export const ROBOTS_TOKEN = "SEOGrowthEngineBot";
+import { ROBOTS_TOKEN } from "./identity";
 
 /* ───────────────────────────── URL handling ─────────────────────────────── */
 

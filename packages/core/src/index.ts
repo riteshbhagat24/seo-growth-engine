@@ -20,3 +20,5 @@ export * from "./jobs";
 export * from "./google";
 export * from "./searchdata";
 export * from "./keywords";
+// The crawler's public name, for the web app's /bot page (apps/web has no direct dependency on the crawler).
+export { ROBOTS_TOKEN, botInfoUrl, botUserAgent } from "@sge/crawler";

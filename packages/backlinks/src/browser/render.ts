@@ -7,7 +7,7 @@
  * fonts are not loaded. The caller has already fetched the page with the crawler, so robots.txt was checked.
  */
 import type { Browser } from "playwright";
-import { USER_AGENT } from "@sge/crawler";
+import { botUserAgent } from "@sge/crawler";
 import type { UrlPolicy } from "../net/policy";
 import { startEgressProxy } from "./egress-proxy";
 
@@ -30,7 +30,7 @@ export async function renderPage(url: string, policy: UrlPolicy, opts: { timeout
       proxy: { server: proxy.url, bypass: "<-loopback>" },
       args: ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--no-first-run", "--disable-background-networking"]
     });
-    const context = await browser.newContext({ userAgent: USER_AGENT, acceptDownloads: false, serviceWorkers: "block" });
+    const context = await browser.newContext({ userAgent: botUserAgent(), acceptDownloads: false, serviceWorkers: "block" });
     await context.route("**/*", async (route) => {
       const req = route.request();
       const target = req.url();

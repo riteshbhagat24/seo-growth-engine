@@ -39,6 +39,15 @@ test("unauthenticated visitors are sent to sign-in", async ({ page }) => {
   await expect(page).toHaveURL(/\/sign-in\?next=%2Fw%2Fsome-workspace/);
 });
 
+test("the crawler's info page is public and shows the name it sends", async ({ page }) => {
+  const res = await page.goto("/bot");
+  expect(res?.status()).toBe(200);
+  await expect(page).toHaveURL(/\/bot$/);
+  await expect(page.getByRole("heading", { level: 1, name: "SEOGrowthEngineBot" })).toBeVisible();
+  // The test server's APP_URL is a local address, so the name carries no address to open.
+  await expect(page.locator("main code").first()).toHaveText("Mozilla/5.0 (compatible; SEOGrowthEngineBot/1.0)");
+});
+
 test("sign-up → email verification → personal workspace", async ({ browser }) => {
   ownerPage = await signUp(browser, owner);
   await expect(ownerPage).toHaveURL(/\/w\/olivia-s-workspace-[0-9a-f]{6}$/);

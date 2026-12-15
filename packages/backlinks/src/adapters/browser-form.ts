@@ -8,7 +8,7 @@
  * creation. All browser traffic is forced through the SSRF-safe egress proxy.
  */
 import type { Browser } from "playwright";
-import { USER_AGENT } from "@sge/crawler";
+import { botUserAgent } from "@sge/crawler";
 import { extractPage } from "../net/html";
 import { startEgressProxy } from "../browser/egress-proxy";
 import { chooseForm, confirmationSnippet, CONFIRMATION_RE, EMAIL_VERIFY_RE, FORM_ERROR_RE, outcomeText, planFill } from "./form-fill";
@@ -80,7 +80,7 @@ export const browserFormAdapter: Adapter = {
         proxy: { server: proxy.url, bypass: "<-loopback>" },
         args: ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--no-first-run", "--disable-background-networking"]
       });
-      const context = await browser.newContext({ userAgent: USER_AGENT, acceptDownloads: false, serviceWorkers: "block" });
+      const context = await browser.newContext({ userAgent: botUserAgent(), acceptDownloads: false, serviceWorkers: "block" });
       await context.route("**/*", async (route) => {
         const url = route.request().url();
         if (url.startsWith("data:") || url.startsWith("blob:")) return route.continue();
