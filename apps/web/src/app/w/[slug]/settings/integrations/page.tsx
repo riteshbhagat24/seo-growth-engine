@@ -9,10 +9,10 @@ import { currentActor, requireWorkspace } from "@/lib/session";
 import { disconnectGoogleAction, removeEngineKeyAction, removePsiKeyAction, saveAiBudgetAction, saveEngineKeyAction, savePsiKeyAction } from "./actions";
 
 const AI_ENGINES = [
-  { provider: "openai", label: "OpenAI API key (ChatGPT)", where: "platform.openai.com → API keys" },
-  { provider: "anthropic", label: "Anthropic API key (Claude, and answer scoring)", where: "Claude Console → API keys" },
-  { provider: "gemini", label: "Gemini API key", where: "Google AI Studio → Get API key" },
-  { provider: "perplexity", label: "Perplexity API key", where: "perplexity.ai → Settings → API" }
+  { provider: "openai", name: "OpenAI", label: "OpenAI API key (ChatGPT)", where: "platform.openai.com → API keys" },
+  { provider: "anthropic", name: "Anthropic", label: "Anthropic API key (Claude, and answer scoring)", where: "Claude Console → API keys" },
+  { provider: "gemini", name: "Gemini", label: "Gemini API key", where: "Google AI Studio → Get API key" },
+  { provider: "perplexity", name: "Perplexity", label: "Perplexity API key", where: "perplexity.ai → Settings → API" }
 ] as const;
 
 const GOOGLE_MESSAGES: Record<string, { tone: "success" | "error" | "info"; text: string }> = {
@@ -129,7 +129,7 @@ export default async function IntegrationsPage({ params, searchParams }: PagePro
                   <div className="mt-3 flex flex-wrap items-end gap-3">
                     <ActionForm key={k.keyHint ?? "none"} action={saveEngineKeyAction.bind(null, slug, e.provider)} className="flex min-w-64 flex-1 flex-wrap items-end gap-3">
                       <div className="min-w-56 flex-1">
-                        <Field label={k.connected ? "Replace API key" : "API key"} htmlFor={`key-${e.provider}`}>
+                        <Field label={k.connected ? `Replace ${e.name} API key` : `${e.name} API key`} htmlFor={`key-${e.provider}`}>
                           <Input
                             id={`key-${e.provider}`}
                             name="key"
@@ -142,11 +142,11 @@ export default async function IntegrationsPage({ params, searchParams }: PagePro
                           />
                         </Field>
                       </div>
-                      <SubmitButton pending="Saving…">Save key</SubmitButton>
+                      <SubmitButton pending="Saving…">Save {e.name} key</SubmitButton>
                     </ActionForm>
                     {k.connected && (
                       <ActionForm action={removeEngineKeyAction.bind(null, slug, e.provider)} confirm={`Remove the ${e.label}?`}>
-                        <SubmitButton variant="ghost">Remove</SubmitButton>
+                        <SubmitButton variant="ghost">Remove {e.name} key</SubmitButton>
                       </ActionForm>
                     )}
                   </div>

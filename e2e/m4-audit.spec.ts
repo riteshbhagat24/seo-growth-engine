@@ -112,14 +112,15 @@ test("store a PageSpeed API key encrypted, then remove it", async () => {
   await page.goto(`${workspaceBase}/settings/integrations`);
   const psi = page.locator("section").filter({ hasText: "Google PageSpeed Insights" });
   await expect(psi.getByText("Not connected")).toBeVisible();
-  await page.getByLabel("API key").fill("AIzaSyE2E_test_key_abcdefghij1234");
-  await page.getByRole("button", { name: "Save key" }).click();
-  await expect(page.getByText(/Key saved/)).toBeVisible();
-  await expect(page.getByText("Connected …1234")).toBeVisible();
+  // The AI engine keys live on the same page, so stay inside the PageSpeed card.
+  await psi.getByLabel("API key", { exact: true }).fill("AIzaSyE2E_test_key_abcdefghij1234");
+  await psi.getByRole("button", { name: "Save key", exact: true }).click();
+  await expect(psi.getByText(/Key saved/)).toBeVisible();
+  await expect(psi.getByText("Connected …1234")).toBeVisible();
   // The key itself is never sent back to the browser.
   expect(await page.content()).not.toContain("AIzaSyE2E_test_key");
   page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "Remove key" }).click();
-  await expect(page.getByText("Key removed.")).toBeVisible();
+  await psi.getByRole("button", { name: "Remove key", exact: true }).click();
+  await expect(psi.getByText("Key removed.")).toBeVisible();
   await expect(psi.getByText("Not connected")).toBeVisible();
 });
