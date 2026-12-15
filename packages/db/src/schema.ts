@@ -1971,3 +1971,23 @@ export const geoCrawlerUploads = pgTable(
   },
   (t) => [websiteFk("geo_crawler_uploads_website_fk", t), index("geo_crawler_uploads_website_idx").on(t.websiteId, t.createdAt)]
 );
+
+/* ───────────────────────────── Website logos ────────────────────────────── */
+
+/**
+ * The website's own icon (apple-touch-icon or favicon), fetched from the site and kept here so the
+ * app never hot-links it. One row per website; `data` is null when the site has no usable icon.
+ */
+export const websiteIcons = pgTable(
+  "website_icons",
+  {
+    websiteId: uuid("website_id").primaryKey(),
+    organizationId: uuid("organization_id").notNull(),
+    /** Set from the file's own bytes (never the remote header): image/png, image/jpeg, image/gif, image/webp or image/x-icon. */
+    contentType: text("content_type"),
+    data: bytea("data"),
+    sourceUrl: text("source_url"),
+    checkedAt: tsz("checked_at").notNull().defaultNow()
+  },
+  (t) => [websiteFk("website_icons_website_fk", t)]
+);

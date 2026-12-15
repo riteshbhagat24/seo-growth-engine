@@ -2,6 +2,7 @@ import Link from "next/link";
 import { can, latestAuditScores, listClients, listWebsites } from "@sge/core";
 import { scoreTone } from "@/components/audit-ui";
 import { ActionForm, SubmitButton } from "@/components/form";
+import { SiteIcon } from "@/components/site-icon";
 import { Card, Field, Input, PageHeader, Select } from "@/components/ui";
 import { VerificationBadge } from "@/components/verification-badge";
 import { db } from "@/lib/db";
@@ -75,10 +76,15 @@ export default async function WebsitesPage({ params, searchParams }: PageProps<"
                   {rows.map(({ website: w, clientName }) => (
                     <tr key={w.id}>
                       <td className="px-6 py-3">
-                        <Link href={`/w/${slug}/websites/${w.id}`} className="font-medium text-brand hover:underline">
-                          {w.displayName ?? w.domain}
-                        </Link>
-                        <div className="text-xs text-muted">{w.url}</div>
+                        <div className="flex items-center gap-3">
+                          <SiteIcon slug={slug} websiteId={w.id} name={w.displayName ?? w.domain} className="size-8 rounded-lg bg-surface-2 text-sm font-semibold text-muted" />
+                          <div className="min-w-0">
+                            <Link href={`/w/${slug}/websites/${w.id}`} className="font-medium text-brand hover:underline">
+                              {w.displayName ?? w.domain}
+                            </Link>
+                            <div className="text-xs text-muted">{w.url}</div>
+                          </div>
+                        </div>
                       </td>
                       {isAgency && <td className="px-6 py-3 text-muted">{clientName ?? "Agency"}</td>}
                       <td className="px-6 py-3">

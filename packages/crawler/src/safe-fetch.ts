@@ -21,6 +21,8 @@ export interface SafeFetchOptions {
   body?: string | Buffer;
   /** Default true. false returns 3xx responses as they are. */
   followRedirects?: boolean;
+  /** Return the raw response in `bytes` (for images); `body` is then empty. */
+  binary?: boolean;
   /** Injected for tests. */
   resolver?: Resolver;
   /**
@@ -35,6 +37,8 @@ export interface SafeFetchResult {
   status: number;
   contentType: string;
   body: string;
+  /** The raw response body; only when the `binary` option was set. */
+  bytes?: Buffer;
   /** Each redirect hop's target URL, in order. */
   redirects: string[];
   /** HTTP status of each redirect hop (301, 302, …), parallel to `redirects`. */
@@ -209,7 +213,8 @@ export async function safeFetch(rawUrl: string, opts: SafeFetchOptions = {}): Pr
         url: url.toString(),
         status: res.statusCode,
         contentType: ct,
-        body: Buffer.concat(chunks).toString("utf8"),
+        body: opts.binary ? "" : Buffer.concat(chunks).toString("utf8"),
+        ...(opts.binary ? { bytes: Buffer.concat(chunks) } : {}),
         redirects,
         redirectStatuses,
         headers,

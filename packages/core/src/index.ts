@@ -8,6 +8,7 @@ export * from "./platform";
 export * from "./plans";
 export * from "./clients";
 export * from "./websites";
+export * from "./site-icons";
 export * from "./crawls";
 export * from "./secrets";
 export * from "./integrations";

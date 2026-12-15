@@ -3,6 +3,7 @@ import { Globe, Plus, Rocket, Users } from "lucide-react";
 import { can, keywordCounts, latestAuditScores, listWebsites, ROLE_LABEL, workspaceSearchSummary } from "@sge/core";
 import { scoreTone } from "@/components/audit-ui";
 import { Step } from "@/components/data-ui";
+import { SiteIcon } from "@/components/site-icon";
 import { Badge, Card, CardHeader, Change, EmptyState, fmtCompact, fmtInt, Kpi, LinkButton, PageHeader } from "@/components/ui";
 import { VerificationBadge } from "@/components/verification-badge";
 import { db } from "@/lib/db";
@@ -119,9 +120,12 @@ export default async function WorkspaceOverview({ params }: PageProps<"/w/[slug]
                       className="block h-full rounded-xl border border-border bg-surface p-4 shadow-card transition hover:border-border-strong hover:bg-surface-2"
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="truncate font-medium">{w.displayName ?? w.domain}</div>
-                          <div className="truncate text-xs text-subtle">{clientName ?? w.domain}</div>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <SiteIcon slug={slug} websiteId={w.id} name={w.displayName ?? w.domain} className="size-8 rounded-lg bg-surface-2 text-sm font-semibold text-muted" />
+                          <div className="min-w-0">
+                            <div className="truncate font-medium">{w.displayName ?? w.domain}</div>
+                            <div className="truncate text-xs text-subtle">{clientName ?? w.domain}</div>
+                          </div>
                         </div>
                         <VerificationBadge status={w.verificationStatus} />
                       </div>
