@@ -4,6 +4,7 @@ import { CLAUDE_MODELS, geoHome, nextScheduledScan } from "@sge/geo";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, Field, Input, Select } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { saveSettingsAction } from "../actions";
 import { EngineName, scanDate, usd } from "../ui";
@@ -15,6 +16,8 @@ const MODEL_LABELS: Record<string, string> = {
 
 export default async function AiSettingsPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/ai/settings">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const [home, nextRun] = await Promise.all([geoHome(db(), actor, access, websiteId), nextScheduledScan(db(), actor, access, websiteId)]);
   const s = home.settings;

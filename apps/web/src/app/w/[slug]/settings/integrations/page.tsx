@@ -5,6 +5,7 @@ import { geoBudget } from "@sge/geo";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, Field, Input, LinkButton, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { disconnectGoogleAction, removeEngineKeyAction, removePsiKeyAction, saveAiBudgetAction, saveEngineKeyAction, savePsiKeyAction } from "./actions";
 
@@ -32,6 +33,14 @@ export default async function IntegrationsPage({ params, searchParams }: PagePro
   const sp = await searchParams;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   if (!can(access.role, "integrations.manage")) notFound();
+  const locked = await lockedSection(slug, "integrations");
+  if (locked)
+    return (
+      <>
+        <PageHeader title="Integrations" />
+        {locked}
+      </>
+    );
   const [psi, google, budget, ...engineKeys] = await Promise.all([
     getKeyIntegration(db(), actor, access, "psi"),
     getGoogleConnection(db(), actor, access),

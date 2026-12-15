@@ -5,6 +5,7 @@ import { ENGINES, FACT_CATEGORIES, factsReport, MAX_FACTS, MAX_KEYWORDS, type En
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, Card, CardHeader, EmptyState, Field, Input, Kpi, Segmented, Textarea } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { ClaudeBox } from "../assist-ui";
 import { createFactAction, deleteFactAction, runFactCheckAction, updateFactAction } from "../content-actions";
@@ -19,6 +20,8 @@ const TONE: Record<Tone, { label: string; tone: "success" | "neutral" | "danger"
 
 export default async function FactsPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/facts">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const report = await factsReport(db(), actor, access, websiteId, { scanId: one(sp.scan), engine: one(sp.engine) });

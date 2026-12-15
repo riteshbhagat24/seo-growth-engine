@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
-import { can, UNLIMITED, usageSummary } from "@sge/core";
+import { can, planAccess, salesEmail, UNLIMITED, usageSummary } from "@sge/core";
 import { Badge, Card, PageHeader } from "@/components/ui";
+import { ContactSalesButton, SalesLink } from "@/components/upgrade";
 import { db } from "@/lib/db";
 import { currentActor, requireWorkspace } from "@/lib/session";
 
@@ -10,15 +11,30 @@ export default async function UsagePage({ params }: PageProps<"/w/[slug]/setting
   const { slug } = await params;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   if (!can(access.role, "plan.view")) notFound();
-  const summary = await usageSummary(db(), actor, access);
+  const [summary, plan] = await Promise.all([usageSummary(db(), actor, access), planAccess(db(), actor, access)]);
+  const email = salesEmail();
 
   return (
     <>
       <PageHeader
         title="Plan & usage"
-        description="Limits for this workspace. Billing isn't enabled yet; plan changes are made by the platform team."
+        description="What this workspace's plan includes. To subscribe or change plan, contact sales."
         actions={<Badge>{summary.planName}</Badge>}
       />
+      <Card className="mb-6 max-w-3xl">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="min-w-0 flex-1 basis-64">
+            <h2 className="font-semibold">{plan.fullAccess ? "Change your plan" : "Subscribe to see more"}</h2>
+            <p className="mt-1 text-sm text-muted">
+              {plan.fullAccess
+                ? "Every section is included in your plan."
+                : `Your ${plan.planName} plan includes a basic site audit. A paid plan adds the pages behind every issue, keyword tracking, Google data, on-page analysis, backlink campaigns and AI visibility.`}{" "}
+              Contact sales at <SalesLink email={email} />.
+            </p>
+          </div>
+          <ContactSalesButton email={email} variant={plan.fullAccess ? "secondary" : "primary"} />
+        </div>
+      </Card>
       <Card className="max-w-3xl">
         <ul className="flex flex-col gap-5">
           {summary.lines.map((l) => {

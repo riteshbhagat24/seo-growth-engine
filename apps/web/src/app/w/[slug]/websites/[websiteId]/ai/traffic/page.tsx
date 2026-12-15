@@ -6,6 +6,7 @@ import { TimeSeriesChart } from "@/components/charts";
 import { BarList } from "@/components/data-ui";
 import { Card, CardHeader, Change, EmptyState, fmtCompact, fmtDate, fmtInt, fmtPct, Kpi, LinkButton, Segmented } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { Note } from "../technical-ui";
 import { ReportHeader } from "../ui";
@@ -15,6 +16,8 @@ const engaged = (x: TrafficSums) => (x.sessions ? x.engagedSessions / x.sessions
 
 export default async function AiTrafficPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/traffic">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const range = parseAiTrafficRange(sp.range);
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);

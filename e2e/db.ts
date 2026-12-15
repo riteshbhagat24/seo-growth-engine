@@ -16,6 +16,20 @@ export async function withSuperuser<T>(fn: (c: pg.Client) => Promise<T>): Promis
   }
 }
 
+/**
+ * Moves a workspace to another plan. There is no self-serve upgrade: a new
+ * workspace starts on a free plan (basic audit only) and sales changes the plan.
+ */
+export async function setWorkspacePlan(slug: string, planId: string) {
+  await withSuperuser(async (c) => {
+    const r = await c.query(
+      "UPDATE subscriptions s SET plan_id = $2, updated_at = now() FROM organizations o WHERE o.id = s.organization_id AND o.slug = $1",
+      [slug, planId]
+    );
+    if (r.rowCount !== 1) throw new Error(`No subscription found for workspace "${slug}"`);
+  });
+}
+
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Seeds 60 days of Search Console and GA4 data for a website. */

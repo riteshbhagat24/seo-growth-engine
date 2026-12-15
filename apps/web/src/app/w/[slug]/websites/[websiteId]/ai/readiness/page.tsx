@@ -8,6 +8,7 @@ import { ScoreRing, Sparkline, Stat } from "@/components/audit-ui";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, EmptyState } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { startAuditAction } from "../../audits/actions";
 import { AccessBadge, BAND_LABEL, BAND_TONE, Note, points, StatusMark } from "../technical-ui";
@@ -17,6 +18,8 @@ const GROUPS: ReadinessGroup[] = ["access", "discovery", "content"];
 
 export default async function ReadinessPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/readiness">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const auditParam = typeof sp.audit === "string" && isUuidLike(sp.audit) ? sp.audit : null;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);

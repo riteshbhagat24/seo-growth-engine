@@ -5,12 +5,15 @@ import { can } from "@sge/core";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Card, CardHeader, EmptyState, Field, fmtInt, Input, Kpi, Textarea } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { createCampaignAction } from "./actions";
 import { fmtWhen, StatusBadge } from "./ui";
 
 export default async function BacklinksPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/backlinks">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "backlinks");
+  if (locked) return locked;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const o = await backlinksOverview(db(), actor, access, websiteId);
   const base = `/w/${slug}/websites/${websiteId}/backlinks`;

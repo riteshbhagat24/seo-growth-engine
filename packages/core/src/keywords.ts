@@ -3,7 +3,7 @@ import type { Keyword } from "@sge/db/schema";
 import { audit } from "./audit";
 import { assertId, assertIds, inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
 import { AppError } from "./errors";
-import { assertWithinLimit } from "./plans";
+import { assertWithinLimit, inPaidWorkspace } from "./plans";
 import { addDays } from "./searchdata";
 
 const { keywords, websites } = schema;
@@ -76,7 +76,7 @@ export async function addKeywords(
   const hasMetrics = inputs.some((i) => normInt(i.volume, 1e9) !== null || normInt(i.difficulty, 100) !== null);
   if (hasMetrics && !source) throw new AppError("invalid_input", "Say where the volume / difficulty numbers come from (e.g. \"Ahrefs export, Nov 2026\")");
 
-  return inWorkspace(db, actor, access, async (tx, { role }) => {
+  return inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "work.run");
     const w = await visibleWebsite(tx, websiteId);
     // De-duplicate the input itself (case-insensitive), keeping the first.
@@ -150,7 +150,7 @@ export async function updateKeyword(
   input: { groupName?: string | null; tags?: string[] | string; targetUrl?: string | null; intent?: string | null; notes?: string | null }
 ): Promise<Keyword> {
   assertId(keywordId, "Keyword");
-  return inWorkspace(db, actor, access, async (tx, { role }) => {
+  return inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "work.run");
     const [k] = await tx.select().from(keywords).where(eq(keywords.id, keywordId));
     if (!k) throw new AppError("not_found", "Keyword not found");
@@ -175,7 +175,7 @@ export async function deleteKeywords(db: Db, actor: Actor, access: WorkspaceAcce
   assertId(websiteId, "Website");
   assertIds(ids, "Keyword");
   if (!ids.length) return 0;
-  return inWorkspace(db, actor, access, async (tx, { role }) => {
+  return inPaidWorkspace(db, actor, access, async (tx, { role }) => {
     requireAction(role, "work.run");
     const r = await tx.delete(keywords).where(and(eq(keywords.websiteId, websiteId), inArray(keywords.id, ids))).returning({ id: keywords.id });
     await audit(tx, {
@@ -291,7 +291,7 @@ export async function listKeywords(
   opts: { group?: string | null; q?: string | null } = {}
 ): Promise<KeywordList> {
   assertId(websiteId, "Website");
-  return inWorkspace(db, actor, access, async (tx) => {
+  return inPaidWorkspace(db, actor, access, async (tx) => {
     const [last] = (await tx.execute<{ d: string | null }>(sql`select max(date)::text as d from gsc_daily where website_id = ${websiteId}`)).rows;
     const end = last?.d ?? null;
     const start = end ? addDays(end, -27) : null;
@@ -341,7 +341,7 @@ export async function listKeywords(
 /** Search Console queries with impressions in the last 28 days of data that aren't tracked yet. */
 export async function keywordSuggestions(db: Db, actor: Actor, access: WorkspaceAccess, websiteId: string, limit = 50) {
   assertId(websiteId, "Website");
-  return inWorkspace(db, actor, access, async (tx) => {
+  return inPaidWorkspace(db, actor, access, async (tx) => {
     const r = await tx.execute<{ query: string; clicks: number; impressions: number; position: number }>(sql`
       with last as (select max(date) as d from gsc_daily where website_id = ${websiteId})
       select min(query) as query, sum(clicks)::int as clicks, sum(impressions)::int as impressions,
@@ -359,7 +359,7 @@ export async function keywordSuggestions(db: Db, actor: Actor, access: Workspace
 /** Weekly average position and clicks for one keyword over all synced data. */
 export async function keywordHistory(db: Db, actor: Actor, access: WorkspaceAccess, keywordId: string) {
   assertId(keywordId, "Keyword");
-  return inWorkspace(db, actor, access, async (tx) => {
+  return inPaidWorkspace(db, actor, access, async (tx) => {
     const [k] = await tx.select().from(keywords).where(eq(keywords.id, keywordId));
     if (!k) throw new AppError("not_found", "Keyword not found");
     const r = await tx.execute<{ week: string; clicks: number; impressions: number; position: number | null }>(sql`

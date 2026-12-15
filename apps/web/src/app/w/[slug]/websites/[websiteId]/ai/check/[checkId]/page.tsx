@@ -5,6 +5,7 @@ import { getContentCheck } from "@sge/geo";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Card, CardHeader, LinkButton } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { ClaudeBox } from "../../assist-ui";
 import { deleteContentCheckAction, reviewContentCheckAction } from "../../content-actions";
@@ -15,6 +16,8 @@ const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function SavedCheckPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/ai/check/[checkId]">) {
   const { slug, websiteId, checkId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   if (!ID_RE.test(checkId)) notFound();
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const check = await getContentCheck(db(), actor, access, websiteId, checkId);

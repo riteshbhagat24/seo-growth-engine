@@ -3,6 +3,7 @@ import { can } from "@sge/core";
 import { contentCheckSetup, getContentCheck } from "@sge/geo";
 import { Badge, Card } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { saveContentCheckAction } from "../content-actions";
 import { NoScanYet, ReportHeader, scanDate } from "../ui";
@@ -13,6 +14,8 @@ const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function ContentCheckPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/check">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const setup = await contentCheckSetup(db(), actor, access, websiteId);

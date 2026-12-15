@@ -2,6 +2,7 @@ import Link from "next/link";
 import { buildReport, geoScanReport, type PromptChange } from "@sge/geo";
 import { Alert, Badge, Card, CardHeader, Kpi } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { EngineName, NoScanYet, pct, PointsChange, rank, RankChange, ReportHeader, ScanPicker, scanDate } from "../ui";
 import { PrintButton } from "./print-button";
@@ -10,6 +11,8 @@ const stepHref = (base: string, link: string | null) => (link ? `${base}/${link}
 
 export default async function ReportsPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/reports">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const scanParam = (await searchParams).scan;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const report = await geoScanReport(db(), actor, access, websiteId, typeof scanParam === "string" ? scanParam : null);

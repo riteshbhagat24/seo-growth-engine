@@ -77,6 +77,15 @@ afterAll(async () => {
 });
 
 describe("Platform guarantees (acceptance)", () => {
+  test("backlinks is a paid section: a free plan is refused in the service itself", async () => {
+    const F = await makeAgency("Free Agency");
+    const site = await addWebsite(db, F.owner, F.access, { url: "https://free-agency-site.com" });
+    const codeOf = (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof AppError ? e.code : `unexpected: ${(e as Error).message}`));
+    expect(await codeOf(backlinksOverview(db, F.owner, F.access, site.id))).toBe("ok");
+    await ownerInTenant(F.orgId, `update subscriptions set plan_id = 'agency_free' where organization_id = $1`, [F.orgId]);
+    expect(await codeOf(backlinksOverview(db, F.owner, F.access, site.id))).toBe("upgrade_required");
+  });
+
   test("TEST 10: workspace and website isolation, roles and client scope", async () => {
     const clientA = await createClient(db, A.owner, A.access, { name: "Client One" });
     const w1 = await addWebsite(db, A.owner, A.access, { url: "client-one.com", clientId: clientA.id });

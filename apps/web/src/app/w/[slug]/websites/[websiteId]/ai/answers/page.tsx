@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ENGINES, ENGINE_IDS, geoScanReport, listAnswers, type AnswerRow, type Entity } from "@sge/geo";
 import { Badge, buttonClass, Card, Select } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { EngineName, NoScanYet, ReportHeader, ScanPicker, SimulatedBadge, usd } from "../ui";
 
@@ -10,6 +11,8 @@ const one = (v: string | string[] | undefined) => (typeof v === "string" && v ? 
 
 export default async function AnswersPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/answers">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const report = await geoScanReport(db(), actor, access, websiteId, one(sp.scan));

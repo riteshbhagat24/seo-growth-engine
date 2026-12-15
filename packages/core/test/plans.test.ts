@@ -1,15 +1,34 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { withContext } from "@sge/db";
 import {
+  addKeywords,
+  addWebsite,
+  analyzePage,
   AppError,
+  auditIssuesCsv,
   consumeUsage,
   createClient,
   ensurePersonalWorkspace,
+  getAudit,
+  getAuditIssues,
+  getCrawl,
   inviteMember,
-  usageSummary,
-  addWebsite
+  listAudits,
+  listCwv,
+  listKeywords,
+  listOnpage,
+  planAccess,
+  requestCwv,
+  salesEmail,
+  searchPerformance,
+  setApiKey,
+  setAuditSchedule,
+  startAudit,
+  trafficOverview,
+  upgradeMessage,
+  usageSummary
 } from "../src/index";
-import { accessFor, closeAll, db, makeAgency, makeUser, ownerInTenant } from "./helpers";
+import { accessFor, closeAll, db, makeAgency, makeUser, owner, ownerInTenant } from "./helpers";
 
 afterAll(closeAll);
 
@@ -91,5 +110,85 @@ describe("plans and limits", () => {
     const a = await makeAgency();
     const m = await a.addMember("manager");
     expect(await codeOf(usageSummary(db, m, m.access))).toBe("forbidden");
+  });
+});
+
+describe("paid sections", () => {
+  it("only the free default plans are without full access", async () => {
+    const { rows } = await owner.query<{ id: string; full: boolean }>(`SELECT id, coalesce((features ->> 'full_access')::boolean, false) AS full FROM plans`);
+    const by = Object.fromEntries(rows.map((r) => [r.id, r.full]));
+    expect(by).toMatchObject({ free: false, agency_free: false, pro: true, agency: true });
+    expect(rows.filter((r) => !r.full).map((r) => r.id).sort()).toEqual(["agency_free", "free"]);
+  });
+
+  it("a free workspace gets its first website and a basic audit, and nothing more", async () => {
+    const u = await makeUser();
+    const ws = await ensurePersonalWorkspace(db, u, "Free Fiona");
+    const access = await accessFor(u.userId, ws.slug);
+    expect(await planAccess(db, u, access)).toEqual({ planId: "free", planName: "Free", fullAccess: false });
+
+    // The basic audit: start it, read its summary and the list of audits. Crawl progress comes without the page list.
+    const w = await addWebsite(db, u, access, { url: "free-fiona.com" });
+    const a = await startAudit(db, u, access, w.id);
+    expect((await getAudit(db, u, access, a.id)).audit.id).toBe(a.id);
+    expect(await listAudits(db, u, access, w.id)).toHaveLength(1);
+    expect(await getCrawl(db, u, access, a.crawlId)).toMatchObject({ pages: [], pagesLocked: true });
+
+    // Everything else is refused in the service itself, whatever the UI shows.
+    const refused: [string, () => Promise<unknown>][] = [
+      ["issue pages", () => getAuditIssues(db, u, access, a.id, "missing_title")],
+      ["issues CSV", () => auditIssuesCsv(db, u, access, a.id)],
+      ["audit schedule", () => setAuditSchedule(db, u, access, w.id, "weekly")],
+      ["Core Web Vitals", () => listCwv(db, u, access, w.id)],
+      ["Core Web Vitals run", () => requestCwv(db, u, access, w.id)],
+      ["keywords", () => listKeywords(db, u, access, w.id)],
+      ["add keywords", () => addKeywords(db, u, access, w.id, [{ keyword: "seo audit" }])],
+      ["search performance", () => searchPerformance(db, u, access, w.id, "28d")],
+      ["traffic", () => trafficOverview(db, u, access, w.id, "28d")],
+      ["on-page list", () => listOnpage(db, u, access, w.id)],
+      ["on-page analysis", () => analyzePage(db, u, access, { websiteId: w.id, url: "/", keyword: "seo audit" })],
+      ["API keys", () => setApiKey(db, u, access, "psi", "AIzaSyD-test-key-0123456789abcdefghij")]
+    ];
+    for (const [what, call] of refused) expect(await codeOf(call()), what).toBe("upgrade_required");
+    const err = await getAuditIssues(db, u, access, a.id, "missing_title").catch((e) => e as AppError);
+    expect(err).toMatchObject({ status: 402, message: upgradeMessage() });
+    expect(upgradeMessage()).toContain(salesEmail());
+  });
+
+  it("a paid plan opens every section, and a cancelled subscription closes them again", async () => {
+    const u = await makeUser();
+    const ws = await ensurePersonalWorkspace(db, u, "Paying Pia");
+    await ownerInTenant(ws.id, "UPDATE subscriptions SET plan_id = 'pro' WHERE organization_id = $1", [ws.id]);
+    const access = await accessFor(u.userId, ws.slug);
+    expect((await planAccess(db, u, access)).fullAccess).toBe(true);
+    const w = await addWebsite(db, u, access, { url: "paying-pia.com" });
+    const a = await startAudit(db, u, access, w.id);
+    expect(await codeOf(listKeywords(db, u, access, w.id))).toBe("ok");
+    expect(await codeOf(getAuditIssues(db, u, access, a.id, "missing_title"))).toBe("ok");
+    expect(await codeOf(setAuditSchedule(db, u, access, w.id, "weekly"))).toBe("ok");
+    expect((await getCrawl(db, u, access, a.crawlId)).pagesLocked).toBe(false);
+
+    await ownerInTenant(ws.id, "UPDATE subscriptions SET status = 'canceled' WHERE organization_id = $1", [ws.id]);
+    expect((await planAccess(db, u, access)).fullAccess).toBe(false);
+    expect(await codeOf(listKeywords(db, u, access, w.id))).toBe("upgrade_required");
+    expect((await getAudit(db, u, access, a.id)).audit.id).toBe(a.id); // the basic audit stays
+  });
+
+  it("the sales address comes from SALES_EMAIL only when it is a plain address", () => {
+    const before = process.env.SALES_EMAIL;
+    try {
+      delete process.env.SALES_EMAIL;
+      const fallback = salesEmail();
+      expect(fallback).toMatch(/^[^\s@]+@[^\s@]+$/);
+      process.env.SALES_EMAIL = " sales@example.test ";
+      expect(salesEmail()).toBe("sales@example.test");
+      for (const bad of ["not an address", "a@b.test?cc=x@y.test", "a@b.test&body=hi", '"><script>@x.test']) {
+        process.env.SALES_EMAIL = bad;
+        expect(salesEmail(), bad).toBe(fallback);
+      }
+    } finally {
+      if (before === undefined) delete process.env.SALES_EMAIL;
+      else process.env.SALES_EMAIL = before;
+    }
   });
 });

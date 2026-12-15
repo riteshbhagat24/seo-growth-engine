@@ -6,6 +6,7 @@ import { CATEGORY_LABEL, RULES } from "@sge/seo-rules";
 import { SeverityBadge } from "@/components/audit-ui";
 import { Card, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 
 const PAGE = 100;
@@ -78,6 +79,8 @@ function Details({ d }: { d: Record<string, unknown> | null }) {
 
 export default async function IssuePage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/audits/[auditId]/issues/[rule]">) {
   const { slug, websiteId, auditId, rule: code } = await params;
+  const locked = await lockedSection(slug, "audit-details");
+  if (locked) return locked;
   const sp = await searchParams;
   const rule = RULES[code];
   if (!isUuidLike(websiteId) || !isUuidLike(auditId) || !rule) notFound();

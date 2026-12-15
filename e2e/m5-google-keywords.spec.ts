@@ -1,11 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { seedGoogleData } from "./db";
+import { seedGoogleData, setWorkspacePlan } from "./db";
 import { linkFromEmail, strongPassword, uniqueEmail } from "./mail";
 
 /**
  * M5 end-to-end: Google OAuth start/callback safety, dashboards over seeded
  * Search Console + GA4 data, keywords (add, track from queries, CSV import,
- * remove) and the responsive navigation.
+ * remove) and the responsive navigation. These are paid sections, so the
+ * workspace is moved to a paid plan after the free-plan checks.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -26,11 +27,25 @@ test("sign up and add a website", async ({ browser }) => {
   await page.getByRole("button", { name: "Create account" }).click();
   await page.goto(await linkFromEmail(who.email, /Verify your email/));
   ws = new URL(page.url()).pathname;
-  await page.getByRole("link", { name: "Add your first website" }).click();
   await page.getByLabel("Website address").fill(`seeded-${stamp}.com`);
-  await page.getByRole("button", { name: "Add website" }).click();
-  await expect(page).toHaveURL(/\/websites\/[0-9a-f-]{36}$/);
-  site = new URL(page.url()).pathname;
+  await page.getByRole("button", { name: "Add website and run audit" }).click();
+  await expect(page).toHaveURL(/\/websites\/[0-9a-f-]{36}\/audits\/[0-9a-f-]{36}$/);
+  site = new URL(page.url()).pathname.split("/audits/")[0]!;
+});
+
+test("Google data and keywords are for paid plans; sales moves the workspace to one", async () => {
+  const slug = ws.split("/")[2]!;
+  // On the free plan nobody is sent to Google, and the sections say how to subscribe.
+  const res = await page.request.get(`/api/integrations/google/start?w=${slug}`, { maxRedirects: 0 });
+  expect(res.status()).toBe(303);
+  expect(res.headers().location).toMatch(/\/settings\/integrations\?google=upgrade$/);
+  await page.goto(`${site}/search`);
+  await expect(page.getByRole("heading", { name: "Search performance is part of a paid plan" })).toBeVisible();
+  await page.goto(`${site}/settings`);
+  await expect(page.getByText(/Google data is part of a paid plan/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Connect Google" })).toHaveCount(0);
+
+  await setWorkspacePlan(slug, "pro");
 });
 
 test("empty states point to linking Google", async () => {

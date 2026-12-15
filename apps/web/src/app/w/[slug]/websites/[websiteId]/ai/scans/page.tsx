@@ -5,6 +5,7 @@ import { ActionForm, SubmitButton } from "@/components/form";
 import { LiveCrawl } from "@/components/live-crawl";
 import { Alert, Badge, Card, CardHeader, EmptyState, LinkButton } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { cancelScanAction, startScanAction } from "../actions";
 import { EngineName, scanDate, usd } from "../ui";
@@ -20,6 +21,8 @@ const STATUS: Record<string, { label: string; tone: "neutral" | "success" | "war
 
 export default async function ScansPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/ai/scans">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const home = await geoHome(db(), actor, access, websiteId);
   const base = `/w/${slug}/websites/${websiteId}/ai`;

@@ -5,6 +5,7 @@ import { scoreTone } from "@/components/audit-ui";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Card, Field, Input, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { analyzePageAction } from "../audits/actions";
 
@@ -12,6 +13,8 @@ export const maxDuration = 60;
 
 export default async function OnPageIndex({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/onpage">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "onpage");
+  if (locked) return locked;
   const sp = await searchParams;
   if (!isUuidLike(websiteId)) notFound();
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);

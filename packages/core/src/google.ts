@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, inArray, schema, type Db, type Tx } from "@sge/db";
 import { audit } from "./audit";
 import { inWorkspace, requireAction, type Actor, type WorkspaceAccess } from "./context";
+import { inPaidWorkspace } from "./plans";
 import { AppError } from "./errors";
 import { decryptSecret, encryptSecret } from "./secrets";
 
@@ -111,7 +112,7 @@ export async function completeGoogleConnection(
   const cfg = deps.config();
   if (!cfg) throw new AppError("invalid_input", "Google isn't configured on this platform yet");
   // Authorise before talking to Google.
-  await inWorkspace(db, actor, access, async (_tx, { role }) => requireAction(role, "integrations.manage"));
+  await inPaidWorkspace(db, actor, access, async (_tx, { role }) => requireAction(role, "integrations.manage"));
 
   const res = await deps.fetch(TOKEN_URL, {
     method: "POST",

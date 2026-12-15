@@ -1,13 +1,12 @@
 import Link from "next/link";
 import { can, latestAuditScores, listClients, listWebsites } from "@sge/core";
 import { scoreTone } from "@/components/audit-ui";
-import { ActionForm, SubmitButton } from "@/components/form";
+import { AddWebsiteForm } from "@/components/add-website-form";
 import { SiteIcon } from "@/components/site-icon";
-import { Card, Field, Input, PageHeader, Select } from "@/components/ui";
+import { Card, PageHeader } from "@/components/ui";
 import { VerificationBadge } from "@/components/verification-badge";
 import { db } from "@/lib/db";
 import { currentActor, requireWorkspace } from "@/lib/session";
-import { addWebsiteAction } from "./actions";
 
 export default async function WebsitesPage({ params, searchParams }: PageProps<"/w/[slug]/websites">) {
   const { slug } = await params;
@@ -32,29 +31,7 @@ export default async function WebsitesPage({ params, searchParams }: PageProps<"
         {manage && (
           <Card>
             <h2 className="mb-4 font-semibold">Add a website</h2>
-            <ActionForm action={addWebsiteAction.bind(null, slug)} className="grid gap-4 sm:grid-cols-[2fr_1.5fr_1.5fr_auto] sm:items-end">
-              <Field label="Website address" htmlFor="url">
-                <Input id="url" name="url" required placeholder="example.com" autoComplete="url" />
-              </Field>
-              <Field label="Display name (optional)" htmlFor="displayName">
-                <Input id="displayName" name="displayName" maxLength={120} placeholder="Main site" />
-              </Field>
-              {isAgency ? (
-                <Field label="Client" htmlFor="clientId">
-                  <Select id="clientId" name="clientId" defaultValue={preselect} required={!access.allClients}>
-                    {access.allClients && <option value="">No client (agency site)</option>}
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              ) : (
-                <span className="hidden sm:block" />
-              )}
-              <SubmitButton pending="Adding…">Add website</SubmitButton>
-            </ActionForm>
+            <AddWebsiteForm slug={slug} isAgency={isAgency} allClients={access.allClients} clients={clients} preselect={preselect} />
           </Card>
         )}
 

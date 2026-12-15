@@ -5,6 +5,7 @@ import { ALERT_RULES, ALERT_TYPES, listAlerts, type AlertRow } from "@sge/geo";
 import { ActionForm, SubmitButton, type FormAction } from "@/components/form";
 import { Badge, buttonClass, Card, CardHeader, cx, EmptyState, Input, Select } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { markAlertReadAction, markAllAlertsReadAction, recheckAlertsAction, saveAlertRulesAction } from "../actions";
 import { ReportHeader, scanDate } from "../ui";
@@ -22,6 +23,8 @@ const alertHref = (base: string, link: string | null) => (!link ? null : link.st
 
 export default async function AlertsPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/alerts">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const filters = { type: one(sp.type), unread: one(sp.unread) === "1", page: Number(one(sp.page) ?? 1) || 1 };

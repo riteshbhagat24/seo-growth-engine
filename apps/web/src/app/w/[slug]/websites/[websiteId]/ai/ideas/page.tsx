@@ -5,6 +5,7 @@ import { ENGINES, isEngineId, listIdeas, STAGES, type IdeaRow, type IdeaStatus }
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, Card, EmptyState, Segmented } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { ClaudeBox } from "../assist-ui";
 import { setIdeaStatusAction, suggestIdeasAction, trackIdeaAction } from "../content-actions";
@@ -29,6 +30,8 @@ function evidenceLine(idea: IdeaRow): string | null {
 
 export default async function IdeasPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/ideas">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const sp = await searchParams;
   const status: IdeaStatus = sp.status === "tracked" || sp.status === "dismissed" ? sp.status : "new";
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);

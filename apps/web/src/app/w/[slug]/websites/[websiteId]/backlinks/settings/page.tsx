@@ -4,6 +4,7 @@ import { can } from "@sge/core";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Alert, Badge, Card, CardHeader, Field, Input, Select, Textarea } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { automationAction, saveSourceAction } from "../actions";
 import { SafeLink } from "../ui";
@@ -16,6 +17,8 @@ const MODES = [
 
 export default async function BacklinkSettingsPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/backlinks/settings">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "backlinks");
+  if (locked) return locked;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const [automation, sources] = await Promise.all([getAutomation(db(), actor, access, websiteId), listSources(db(), actor, access)]);
   const { adapters } = backlinkCatalogue();

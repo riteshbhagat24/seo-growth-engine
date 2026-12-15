@@ -3,12 +3,15 @@ import { enginesIn, geoScanReport, listCompetitors, MAX_COMPETITORS, subset, sum
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, Card, CardHeader, Field, Input } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { addCompetitorAction, setCompetitorActiveAction } from "../actions";
 import { EngineName, Meter, pct, rank, ReportHeader, ScanPicker, SimulatedBadge } from "../ui";
 
 export default async function CompetitorsPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/ai/competitors">) {
   const { slug, websiteId } = await params;
+  const locked = await lockedSection(slug, "ai");
+  if (locked) return locked;
   const scanParam = (await searchParams).scan;
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const [competitors, report] = await Promise.all([

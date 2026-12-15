@@ -7,6 +7,7 @@ import { ActionForm, SubmitButton } from "@/components/form";
 import { LiveCrawl } from "@/components/live-crawl";
 import { Alert, Card, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { cancelCrawlAction } from "../actions";
 
@@ -22,6 +23,8 @@ const FILTERS: { key: CrawlPage["status"] | "all"; label: string }[] = [
 
 export default async function CrawlPage({ params, searchParams }: PageProps<"/w/[slug]/websites/[websiteId]/crawls/[crawlId]">) {
   const { slug, websiteId, crawlId } = await params;
+  const locked = await lockedSection(slug, "audit-details");
+  if (locked) return locked;
   const sp = await searchParams;
   if (!isUuidLike(websiteId) || !isUuidLike(crawlId)) notFound();
   const filter = FILTERS.find((f) => f.key === sp.status)?.key ?? "all";

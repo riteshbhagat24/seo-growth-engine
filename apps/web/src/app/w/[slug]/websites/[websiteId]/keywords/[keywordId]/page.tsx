@@ -6,11 +6,14 @@ import { BarList } from "@/components/data-ui";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, Card, CardHeader, Field, fmtInt, Input, Kpi, Select, Textarea } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { deleteOneKeywordAction, updateKeywordAction } from "../actions";
 
 export default async function KeywordPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/keywords/[keywordId]">) {
   const { slug, websiteId, keywordId } = await params;
+  const locked = await lockedSection(slug, "keywords");
+  if (locked) return locked;
   if (!isUuidLike(keywordId)) notFound();
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const h = await keywordHistory(db(), actor, access, keywordId).catch((e) => {

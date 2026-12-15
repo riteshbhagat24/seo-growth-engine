@@ -6,12 +6,15 @@ import { AppError, can, isUuidLike } from "@sge/core";
 import { ActionForm, SubmitButton } from "@/components/form";
 import { Badge, Card, CardHeader, EmptyState, Field, fmtInt, Input, Kpi, PageHeader, Select, Textarea } from "@/components/ui";
 import { db } from "@/lib/db";
+import { lockedSection } from "@/lib/plan";
 import { currentActor, requireWorkspace } from "@/lib/session";
 import { importAction, pauseCampaignAction, resumeCampaignAction } from "../../actions";
 import { fmtWhen, SafeLink, StatusBadge } from "../../ui";
 
 export default async function CampaignPage({ params }: PageProps<"/w/[slug]/websites/[websiteId]/backlinks/campaigns/[campaignId]">) {
   const { slug, websiteId, campaignId } = await params;
+  const locked = await lockedSection(slug, "backlinks");
+  if (locked) return locked;
   if (!isUuidLike(campaignId)) notFound();
   const [actor, access] = await Promise.all([currentActor(), requireWorkspace(slug)]);
   const d = await campaignDetail(db(), actor, access, campaignId).catch((e) => {

@@ -1,6 +1,7 @@
 /**
  * Workspace-facing API for the web app (server components and actions). Every call:
- *  1. re-reads the member's role inside its own transaction (`inWorkspace`), narrows RLS to their client scope,
+ *  1. re-reads the member's role inside its own transaction (`inPaidWorkspace`: backlinks is a paid section, so a
+ *     plan without it is refused first), narrows RLS to their client scope,
  *  2. checks the permission matrix (`work.run`, `work.approve`, `automation.enable`),
  *  3. runs the engine with that transaction, so RLS applies to every statement,
  *  4. turns engine errors into user-safe AppErrors.
@@ -10,7 +11,7 @@ import {
   AppError,
   assertId,
   encryptSecret,
-  inWorkspace,
+  inPaidWorkspace,
   isUniqueViolation,
   keyHint,
   requireAction,
@@ -168,7 +169,7 @@ function toAppError(e: unknown): unknown {
 
 async function run<T>(db: Db, actor: Actor, access: WorkspaceAccess, action: Action, fn: (tx: SqlTx, member: Member) => Promise<T>): Promise<T> {
   try {
-    return await inWorkspace(db, actor, access, async (tx, member) => {
+    return await inPaidWorkspace(db, actor, access, async (tx, member) => {
       requireAction(member.role, action);
       return fn(new SqlTx(tx, access.workspace.id), member);
     });
