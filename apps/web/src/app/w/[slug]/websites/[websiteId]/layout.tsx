@@ -1,8 +1,6 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ExternalLink } from "lucide-react";
-import { AppError, can, getWebsite, isUuidLike } from "@sge/core";
-import { TabNav } from "@/components/tab-nav";
+import { AppError, getWebsite, isUuidLike } from "@sge/core";
 import { VerificationBadge } from "@/components/verification-badge";
 import { db } from "@/lib/db";
 import { currentActor, requireWorkspace } from "@/lib/session";
@@ -15,30 +13,11 @@ export default async function WebsiteLayout({ children, params }: LayoutProps<"/
     if (e instanceof AppError && e.code === "not_found") notFound();
     throw e;
   });
-  const base = `/w/${slug}/websites/${w.id}`;
-  const tabs = [
-    { href: base, label: "Overview", exact: true },
-    { href: `${base}/audits`, label: "Site audit" },
-    { href: `${base}/keywords`, label: "Keywords" },
-    { href: `${base}/search`, label: "Search performance" },
-    { href: `${base}/traffic`, label: "Traffic" },
-    { href: `${base}/onpage`, label: "On-page" },
-    { href: `${base}/backlinks`, label: "Backlinks" },
-    { href: `${base}/ai`, label: "AI visibility" },
-    ...(can(access.role, "websites.manage") ? [{ href: `${base}/settings`, label: "Settings" }] : [])
-  ];
-
+  // Sections live in the sidebar (components/app-shell.tsx); this is the website's page header.
   return (
     <div>
-      <div className="mb-1 text-sm print:hidden">
-        <Link href={`/w/${slug}/websites`} className="text-muted hover:text-foreground">
-          Websites
-        </Link>
-        <span className="mx-1.5 text-subtle">/</span>
-        <span className="text-foreground">{w.domain}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 print:hidden">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-surface text-base font-semibold text-brand shadow-card" aria-hidden>
+      <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border pb-5 print:hidden">
+        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand text-lg font-semibold text-brand-contrast shadow-card" aria-hidden>
           {w.domain.slice(0, 1).toUpperCase()}
         </span>
         <div className="min-w-0">
@@ -53,9 +32,6 @@ export default async function WebsiteLayout({ children, params }: LayoutProps<"/
             <VerificationBadge status={w.verificationStatus} />
           </div>
         </div>
-      </div>
-      <div className="mt-5 mb-6 border-b border-border print:hidden">
-        <TabNav items={tabs} label="Website sections" />
       </div>
       {children}
     </div>

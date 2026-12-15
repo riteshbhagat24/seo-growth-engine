@@ -189,8 +189,9 @@ export function TimeSeriesChart({
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {data.map((p) => (
-                <tr key={p.x}>
+              {data.map((p, i) => (
+                // Several points can share a date (two AI scans on one day).
+                <tr key={`${i}-${p.x}`}>
                   <td className="px-3 py-1">{dateLabel(p.x, true)}</td>
                   <td className="px-3 py-1 text-right tabular-nums text-foreground">{fmt(p.y, format)}</td>
                 </tr>

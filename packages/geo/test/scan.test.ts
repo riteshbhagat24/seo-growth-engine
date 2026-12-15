@@ -26,6 +26,7 @@ import {
   recheckAlerts,
   saveAlertRules,
   unreadAlertCount,
+  unreadAlertCounts,
   buildReport,
   saveGeoSettings,
   setCompetitorActive,
@@ -385,6 +386,8 @@ describe("alerts", () => {
     const seen = await tenant(db, other.orgId, (tx) => tx.q(`select id from geo_alerts`));
     expect(seen).toHaveLength(0);
     expect(await unreadAlertCount(db, w.actor, w.access, w.websiteId)).toBe(3);
+    expect(await unreadAlertCounts(db, w.actor, w.access)).toEqual({ [w.websiteId]: 3 });
+    expect(await unreadAlertCounts(db, other.actor, other.access)).toEqual({});
   });
 });
 
