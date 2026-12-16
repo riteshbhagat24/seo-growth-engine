@@ -321,17 +321,24 @@ describe("Platform guarantees (acceptance)", () => {
     expect(await enq(`same-key:${A.orgId}`)).toEqual({ id: k1.id, created: false });
 
     // Atomic claiming: 8 concurrent claimers, 3 jobs -> each claimed exactly once.
+    // Claimers that start together all pick the same first job; one wins and the rest skip its locked row and
+    // come back empty-handed. So one round may claim fewer than 3: poll again, as a worker does, until a round is empty.
     const type = `backlinks.test_claim_${Date.now()}`;
     for (let i = 0; i < 3; i++)
       await tenant(db, A.orgId, (tx) => enqueueJob(tx, { organizationId: A.orgId, jobType: type as never, payload: { i } }));
-    const claims = await Promise.all(
-      Array.from({ length: 8 }, (_, i) =>
-        claimJobs(workerDb, { workerId: `claimer-${i}`, limit: 1, leaseSeconds: 60, perOrgConcurrency: 50, types: [type] })
-      )
-    );
-    const claimed = claims.flat().map((j) => j.id);
-    expect(claimed).toHaveLength(3);
-    expect(new Set(claimed).size).toBe(3);
+    const claimed: string[] = [];
+    for (let round = 0; round < 10; round++) {
+      const claims = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          claimJobs(workerDb, { workerId: `claimer-${round}-${i}`, limit: 1, leaseSeconds: 60, perOrgConcurrency: 50, types: [type] })
+        )
+      );
+      const got = claims.flat().map((j) => j.id);
+      if (got.length === 0) break;
+      claimed.push(...got);
+    }
+    expect(new Set(claimed).size).toBe(claimed.length); // never claimed twice
+    expect(claimed).toHaveLength(3); // and nothing left behind
     // Crash recovery: expired leases go back to the queue; exhausted jobs fail.
     await worker.query(
       `update jobs set locked_until = now() - interval '1 second', max_attempts = case when id = $1 then 1 else max_attempts end where id = any($2::uuid[])`,
