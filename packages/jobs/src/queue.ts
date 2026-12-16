@@ -58,6 +58,11 @@ export interface ClaimOptions {
  * each organisation and interleaved, and organisations already at their
  * concurrency cap are skipped. FOR UPDATE SKIP LOCKED makes concurrent
  * claimers safe (a job is never claimed twice).
+ *
+ * Claimers that race pick the same top-ranked jobs, and the losers skip the
+ * rows the winner locked. So a call may return fewer than `limit` jobs, or
+ * none, while jobs are still queued: an empty result is not proof of an empty
+ * queue, and the caller claims again on its next poll.
  */
 export async function claimJobs(workerDb: Db, o: ClaimOptions): Promise<Job[]> {
   const perOrg = o.perOrgConcurrency ?? 2;
